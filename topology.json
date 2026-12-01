@@ -1,0 +1,389 @@
+{
+ "_info": "Källa för kartan. Avstånd (m) är UPPSKATTADE ur kartbilden, ersätt med riktiga mått. lamp = vilken pil på noden 'from' som pekar mot 'to' (LEFT = vänstra pilen = grön, RIGHT = högra pilen = gul); lamporna sätts av tools/extract_lamps.py ur kartbilden. exit_m > 0 markerar utgång (exit_dir bara för bilder). zone (valfritt): larm i en nod stänger alla noder i samma zon. kind: stair, hall, door eller room (styr vilken lampa som lyser). partner: noden på andra sidan dörren för paren 15/17 och 16/18.",
+ "nodes": [
+  {
+   "id": 1,
+   "name": "Trapphus vä plan 1 (entré)",
+   "kind": "stair",
+   "floor": 1,
+   "x": 380,
+   "y": 248,
+   "exit_m": 12.0,
+   "exit_lamp": "LEFT",
+   "exit_dir": "up",
+   "zone": "STAIR_LEFT"
+  },
+  {
+   "id": 2,
+   "name": "Trapphus vä plan 2",
+   "kind": "stair",
+   "floor": 2,
+   "x": 375,
+   "y": 495,
+   "zone": "STAIR_LEFT"
+  },
+  {
+   "id": 3,
+   "name": "Trapphus vä plan 3",
+   "kind": "stair",
+   "floor": 3,
+   "x": 368,
+   "y": 795,
+   "zone": "STAIR_LEFT"
+  },
+  {
+   "id": 4,
+   "name": "Trapphus hö plan 1 (entré)",
+   "kind": "stair",
+   "floor": 1,
+   "x": 1082,
+   "y": 232,
+   "exit_m": 12.0,
+   "exit_lamp": "LEFT",
+   "exit_dir": "up",
+   "zone": "STAIR_RIGHT"
+  },
+  {
+   "id": 5,
+   "name": "Trapphus hö plan 2",
+   "kind": "stair",
+   "floor": 2,
+   "x": 1082,
+   "y": 505,
+   "zone": "STAIR_RIGHT"
+  },
+  {
+   "id": 6,
+   "name": "Trapphus hö plan 3",
+   "kind": "stair",
+   "floor": 3,
+   "x": 1065,
+   "y": 790,
+   "zone": "STAIR_RIGHT"
+  },
+  {
+   "id": 7,
+   "name": "Hall plan 3 – vänster (B1)",
+   "kind": "hall",
+   "floor": 3,
+   "x": 385,
+   "y": 950
+  },
+  {
+   "id": 8,
+   "name": "Dörr plan 3 – dörr 1 (B2)",
+   "kind": "door",
+   "floor": 3,
+   "x": 430,
+   "y": 1020
+  },
+  {
+   "id": 9,
+   "name": "Dörr plan 3 – dörr 2 (B3)",
+   "kind": "door",
+   "floor": 3,
+   "x": 598,
+   "y": 1015
+  },
+  {
+   "id": 10,
+   "name": "Hall plan 3 – mitt (B4)",
+   "kind": "hall",
+   "floor": 3,
+   "x": 678,
+   "y": 955
+  },
+  {
+   "id": 11,
+   "name": "Dörr plan 3 – dörr 3 (B5)",
+   "kind": "door",
+   "floor": 3,
+   "x": 737,
+   "y": 1020
+  },
+  {
+   "id": 12,
+   "name": "Hall plan 3 – höger (B6)",
+   "kind": "hall",
+   "floor": 3,
+   "x": 990,
+   "y": 1035
+  },
+  {
+   "id": 13,
+   "name": "Dörr plan 3 – dörr 4 (B7)",
+   "kind": "door",
+   "floor": 3,
+   "x": 1125,
+   "y": 1060
+  },
+  {
+   "id": 14,
+   "name": "Korridor/rum plan 3 – rum söder 1 (B8)",
+   "kind": "room",
+   "floor": 3,
+   "x": 468,
+   "y": 1240
+  },
+  {
+   "id": 15,
+   "name": "Korridor/rum plan 3 – rum söder 2 (B9)",
+   "kind": "room",
+   "partner": 17,
+   "floor": 3,
+   "x": 678,
+   "y": 1240
+  },
+  {
+   "id": 16,
+   "name": "Korridor/rum plan 3 – rum söder 3 (B10)",
+   "kind": "room",
+   "partner": 18,
+   "floor": 3,
+   "x": 888,
+   "y": 1240
+  },
+  {
+   "id": 17,
+   "name": "Korridor/rum plan 3 – rum söder 2, andra sidan dörren (B9b)",
+   "kind": "room",
+   "partner": 15,
+   "floor": 3,
+   "x": 730,
+   "y": 1240
+  },
+  {
+   "id": 18,
+   "name": "Korridor/rum plan 3 – rum söder 3, andra sidan dörren (B10b)",
+   "kind": "room",
+   "partner": 16,
+   "floor": 3,
+   "x": 940,
+   "y": 1240
+  }
+ ],
+ "edges": [
+  {
+   "from": 3,
+   "to": 2,
+   "m": 12.0,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 2,
+   "to": 1,
+   "m": 12.0,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 6,
+   "to": 5,
+   "m": 12.0,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 5,
+   "to": 4,
+   "m": 12.0,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 3,
+   "to": 7,
+   "m": 7.8,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 7,
+   "to": 3,
+   "m": 7.8,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 8,
+   "to": 7,
+   "m": 4.2,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 9,
+   "to": 10,
+   "m": 5.0,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 11,
+   "to": 10,
+   "m": 4.4,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 11,
+   "to": 12,
+   "m": 12.7,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 13,
+   "to": 12,
+   "m": 6.9,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 14,
+   "to": 8,
+   "m": 11.2,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 15,
+   "to": 17,
+   "m": 2.6,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 17,
+   "to": 16,
+   "m": 7.9,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 17,
+   "to": 11,
+   "m": 11.0,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 16,
+   "to": 18,
+   "m": 2.6,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 18,
+   "to": 16,
+   "m": 2.6,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 18,
+   "to": 13,
+   "m": 12.9,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 7,
+   "to": 10,
+   "m": 14.7,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 10,
+   "to": 7,
+   "m": 14.7,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 10,
+   "to": 12,
+   "m": 16.1,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 12,
+   "to": 10,
+   "m": 16.1,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 12,
+   "to": 6,
+   "m": 12.8,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 6,
+   "to": 12,
+   "m": 12.8,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 8,
+   "to": 10,
+   "m": 12.8,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 9,
+   "to": 7,
+   "m": 11.1,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 14,
+   "to": 15,
+   "m": 10.5,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 15,
+   "to": 14,
+   "m": 10.5,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 13,
+   "to": 6,
+   "m": 13.8,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 16,
+   "to": 11,
+   "m": 13.3,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 16,
+   "to": 17,
+   "m": 7.9,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 17,
+   "to": 15,
+   "m": 2.6,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 15,
+   "to": 9,
+   "m": 11.9,
+   "lamp": "LEFT"
+  },
+  {
+   "from": 13,
+   "to": 18,
+   "m": 12.9,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 8,
+   "to": 14,
+   "m": 11.2,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 9,
+   "to": 15,
+   "m": 11.9,
+   "lamp": "RIGHT"
+  },
+  {
+   "from": 11,
+   "to": 17,
+   "m": 11.0,
+   "lamp": "RIGHT"
+  }
+ ]
+}
