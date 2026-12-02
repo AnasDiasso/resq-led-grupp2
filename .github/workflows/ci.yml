@@ -53,6 +53,9 @@ jobs:
       - name: Protocol and 16-node network tests (C++ vs Python)
         run: sh host_test/run_sim.sh
 
+      - name: Group K library tests (HT-COM, CommRadio, bridge)
+        run: sh host_test/run_extra.sh
+
       # Testerna startar en nod som bakgrundsprocess. Utskriften går via en fil
       # så att steget inte hänger sig på en process som lever kvar.
       - name: Simulator tests
@@ -104,5 +107,5 @@ jobs:
             echo "GROUP_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
           } > .env
 
-      - name: Build
-        run: pio run
+      - name: Build node and bridge (Group K's libcomm.a, Arduino 3.3.7)
+        run: pio run -e esp32dev -e bridge

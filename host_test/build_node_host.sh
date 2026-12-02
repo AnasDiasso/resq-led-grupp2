@@ -2,6 +2,7 @@
 # Bygger node_host: noden som ett datorprogram (Serial via stdin/stdout). Skriver sökvägen.
 set -e
 cd "$(dirname "$0")/.."
+. host_test/openssl_env.sh
 python3 scripts/gen_topology.py >/dev/null
 OUT=${TMPDIR:-/tmp}/resq_sim
 mkdir -p "$OUT"

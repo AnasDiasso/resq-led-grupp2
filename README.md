@@ -1,180 +1,153 @@
-# ResQ – Distributed Evacuation System (ESP32)
+# resQ – evacuation system with ESP32
 
-ESP32 nodes that guide people to the nearest safe exit during an alarm. The nodes talk directly to each other over ESP-NOW (no router, no internet, no central controller), and each node calculates its own route with Dijkstra's algorithm. A Python simulator shows the building in 2D/3D and can connect to real boards.
+resQ helps people find their way out of a building during a fire. Every room has a small board (ESP32) with a button and three lights. When someone presses the button, the board raises an alarm. All boards get the alarm over radio, and the lights show the safest way out.
 
-> Prototype for development and education. Not a certified fire alarm or life-safety system.
+The boards send messages to each other using Group K's library. A simulator on the computer shows the building. It can connect to real boards, either with a USB cable or over radio through an extra board called the bridge.
 
-**Contents:** [Quick Start](#quick-start) · [Hardware](#hardware) · [How It Works](#how-it-works) · [Simulator](#simulator) · [Testing](#testing) · [Project Structure](#project-structure) · [Troubleshooting](#troubleshooting)
+This is a school prototype, not a real fire alarm.
 
-More details: [Windows](docs/windows.md) · [Building topology and lamps](docs/topology.md) · [Sensors](docs/sensors.md)
+## What works? (December 2, 2026)
 
-## Quick Start
+| What | Status |
+|---|---|
+| The code can be uploaded to a board | Works, tested on a real board |
+| Group K's library starts on the board | Works, tested on a real board |
+| Lights, button, alarm and the way out | Works, tested on a real board and on the computer |
+| Alarms are sent and received with Group K's library | Works on the computer with a fake radio |
+| The bridge and the simulator together | Works on the computer with a fake radio |
+| Alarms between two real boards | Not tested yet (needs two boards) |
+| Bridge with a real board | Not tested yet (needs two boards) |
+| Alarms that jump through several boards | Does not work, Group K's library cannot do it yet |
 
-Commands use `python3`. On Windows use `python`, and see [docs/windows.md](docs/windows.md).
+## Getting started
 
-### Simulator only (no hardware)
+### Simulator only
 
-Needs Python 3.9+ and a browser. No packages to install.
+You need Python 3.9 or newer.
 
 ```bash
-git clone https://github.com/AnasDiasso/resq-plan.git
-cd resq-plan
 python3 sim/server.py
 ```
 
-Open <http://127.0.0.1:8000> and click a node to trigger an alarm.
+Open http://127.0.0.1:8000 and click a room to raise an alarm.
 
-### Real ESP32 boards
+### A real board
 
-Needs [PlatformIO](https://platformio.org/install), the [hardware](#hardware) and a USB data cable. For each board:
-
-```bash
-python3 tools/setup.py 1          # writes .env (NODE_ID=1); use the next number for the next board
-pio run --target upload           # builds and flashes the connected board
-pio device monitor                # optional: watch Serial output (115200 baud)
-```
-
-`setup.py` creates a random `GROUP_KEY` the first time and keeps it, and `ESPNOW_CHANNEL`, for every later board, so all boards match. Label each board with its node number.
-
-| `.env` value     | Rule |
-| ---------------- | ---- |
-| `NODE_ID`        | Must exist in `topology.json` (1–18), unique per board |
-| `ESPNOW_CHANNEL` | 1–13, same on all boards |
-| `GROUP_KEY`      | 32 hex characters, same on all boards |
-
-The build generates `include/secrets.h` and `include/topology.h` automatically. **Never commit `.env` or `include/secrets.h`** (CI fails if you do).
-
-## Hardware
-
-Per node: ESP32-WROOM-32, one push button, three LEDs with 220–330 Ω resistors. Optional: HMMD 24 GHz mmWave sensor and a two-beam laser people counter ([docs/sensors.md](docs/sensors.md)).
-
-### Wiring
-
-| Component         | GPIO   | Connection |
-| ----------------- | ------ | ---------- |
-| Alarm button      | 4      | Button to GND (internal pull-up) |
-| Red LED (alarm)   | 2      | GPIO → resistor → LED → GND |
-| Green LED         | 23     | GPIO → resistor → LED → GND |
-| Yellow LED        | 22     | GPIO → resistor → LED → GND |
-| mmWave TX / RX    | 16 / 17 | Sensor TX → GPIO16, sensor RX → GPIO17, 3V3, GND |
-
-**Red** = alarm, **green** = take this way, **yellow** = do not take this way. What each lamp means per node type is in [docs/topology.md](docs/topology.md#lamps-per-node-type).
-
-## How It Works
-
-1. **Alarm.** Pressing the button raises an alarm: the node lights red and broadcasts it. Pressing again cancels it (the X blinks 3 times, then the cancel is sent). An alarm lasts 5 minutes unless cancelled.
-2. **Communication.** ESP-NOW broadcast, 14-byte packets signed with HMAC-SHA256 and a shared group key. Each message is sent three times, alarms are repeated every 10 s, and replayed or wrongly signed packets are rejected.
-3. **Routing.** Every node runs Dijkstra over the building map. Alarming nodes, and every node in the same zone (for example a stairwell), are closed. The node lights the lamp towards the fastest open exit, or nothing if there is none.
-
-### Node states
-
-`NodeController` keeps a state that follows the system's events automatically:
-
-| State | When |
-| ----- | ---- |
-| `ERROR` | A technical error is reported (`reportError()`), for example the node ID is missing from `topology.json`. Highest priority. |
-| `EVACUATION` | At least one alarm is active, own or from another node. |
-| `ALARM` | Briefly, while the node sends its own alarm (then `EVACUATION`). |
-| `NORMAL` | No alarms and no errors. |
-| `STARTUP` | From `begin()` until the first `update()`. |
-
-Each change is printed as `Nodens tillstand: ...`. Serial keys `0`–`4` force a state for testing until the next event.
-
-### Serial commands
-
-| Key | Action |
-| --- | ------ |
-| `b` | Press the button |
-| `a<nr>` / `d<nr>` | Simulate / remove a local alarm from node `<nr>` (e.g. `a9`) |
-| `c` | Clear all alarms locally |
-| `n<nr>` | Make this board node `<nr>` |
-| `s` | Show status and state |
-| `x` `l` `r` `o` | LED test: X, left, right, off |
-| `0`–`4` | Force state: STARTUP, NORMAL, ALARM, EVACUATION, ERROR |
-
-## Simulator
+You need PlatformIO and a USB cable that can send data, not just charge.
 
 ```bash
-python3 sim/server.py                       # simulation only
-python3 sim/server.py --port auto --echo    # with real boards (recommended)
+python3 tools/setup.py 8            # creates the .env file, the board becomes node 8
+pio run -e esp32dev -t upload       # builds the code and uploads it
+pio device monitor -b 115200        # shows what the board prints
 ```
 
-| Option | Meaning |
-| ------ | ------- |
-| `--port <port>` | Connect a board (`COM3`, `/dev/ttyUSB0`, `/dev/cu.usbserial-0001` or `auto`). Repeat for several boards. Needs `pip install pyserial`. |
-| `--echo` | Print every board line in the terminal with a timestamp, and send what you type to the boards (`8:b` = only node 8). |
-| `--http <n>` | Web port (default 8000) |
-| `--host <addr>` | Listen address (default `127.0.0.1`) |
-| `--exec "<cmd>"` | Run a node as a computer program (used by tests) |
+If your computer cannot find `pio`, type `~/.platformio/penv/bin/pio` instead. You can also press Upload in VS Code.
 
-Only one program can open a serial port, so close PlatformIO's Serial Monitor first. `--echo` replaces it:
+Then:
 
-```text
-14:32:05.123 [nod 3] Nodens tillstand: EVACUATION
-```
+1. When the board starts, it prints its MAC address, for example `MAC: 34:5F:45:32:8C:C0`.
+2. Write the address on the board's line in [`src/comm_resq/nodes_mac.h`](src/comm_resq/nodes_mac.h).
+3. Upload the code again.
 
-In the browser:
+If the address is missing, the board prints `VARNING`. Then the other boards cannot hear it.
 
-- **Click** a node to raise or cancel an alarm. Alarms show as red rings, routes as green arrows. Hover a path to highlight it.
-- **Drag** a node off the map to make it unavailable. Routes go around it. A connected board then shows yellow. Double-click or drag it back, or use **Restore All**.
-- **3D view** stacks the floors, with a tilt slider.
-- **Rings around connected boards:** blue = detected, green = board matches the simulation, red = error or mismatch.
+All boards must have the same `GROUP_KEY` and the same `nodes_mac.h`. Never put `.env` or `include/secrets.h` on GitHub.
 
-## Testing
+### The bridge
 
-| Command | Checks |
-| ------- | ------ |
-| `sh host_test/run_sim.sh` | Firmware on the computer: 18-node network, packet loss, wrong keys, replay, alarms, cancel, routing, node states. HMAC matches Python. |
-| `python3 host_test/compare.py` | C++ routing matches an independent Python Dijkstra |
-| `python3 sim/test_sim.py` | Simulator matches the firmware, full server ↔ node chain |
-| `python3 sim/test_serial.py` | `pyserial` connection over a virtual serial port |
-
-Needs Python 3, `g++`, OpenSSL (`libssl-dev` / `brew install openssl`) and `pip install -r sim/requirements.txt`. Linux and macOS; on Windows use WSL. GitHub Actions runs all tests and a firmware build on every pull request.
-
-On macOS with Homebrew, if `openssl/evp.h` is not found:
+The bridge is an extra board that connects the simulator to the real boards over radio.
 
 ```bash
-export CPATH=/opt/homebrew/include LIBRARY_PATH=/opt/homebrew/lib
+pio run -e bridge -t upload
+python3 sim/server.py --bridge /dev/cu.usbserial-XXX
 ```
 
-## Project Structure
+Write the bridge's MAC address on the line for number 32 in `nodes_mac.h`. On Windows the port is called something like `COM7`.
 
-```text
-src/            ESP32 firmware (node_controller, route, protocol, radio_espnow, led_guidance, sensors)
-include/        Generated at build time (secrets.h, topology.h)
-scripts/        Pre-build scripts (.env → secrets.h, topology.json → topology.h)
-tools/          setup.py (creates .env), map and lamp tools
-sim/            Python simulator (server.py, routing.py, web/)
-host_test/      Firmware compiled and tested on a computer
-docs/           Maps, topology, sensors, Windows guide
-topology.json   Building map: nodes, edges, exits, lamps
+## Parts for one board
+
+You need an ESP32-WROOM-32, a button and three lights (LEDs), each with a 220–330 ohm resistor. You can add an mmWave sensor, but it is not needed.
+
+| Part | Pin (GPIO) |
+|---|---|
+| Button, connected to GND | 4 |
+| Red light: alarm | 2 |
+| Green light: go this way | 23 |
+| Yellow light: do not go this way | 22 |
+| mmWave sensor | 16 and 17 |
+
+## How it works
+
+- **Alarm:** one press on the button starts the alarm, and another press stops it. An alarm ends by itself after 5 minutes.
+- **Radio:** the alarm is sent to all boards three times and repeated every 10 seconds. Every message has a secret signature, so boards with the wrong key cannot raise an alarm.
+- **The way out:** every board works out the shortest safe way out by itself. The map is in [`topology.json`](topology.json).
+- **Numbers:** the rooms have numbers 1–18. In Group K's radio network every board gets its number plus 4, so room 8 is called 12 there. The bridge has number 32. Group K's own boards have numbers 1–4.
+
+### Group K's library
+
+The `comm/` folder comes from Group K. Do not change anything in it.
+
+Group K's library only knew about their own four boards. That is why we have our own list of our boards in `src/comm_resq/`. Group K's four boards are still in the list, unchanged. We have asked Group K to add our boards in their next version.
+
+Group K's library cannot do this yet:
+
+- An alarm only reaches boards that are close enough. It is not passed on through other boards.
+- All boards must use radio channel 1.
+
+More information is in [docs/comm_k_integration.md](docs/comm_k_integration.md) and [docs/arende_grupp_k.md](docs/arende_grupp_k.md) (in Swedish).
+
+## The simulator
+
+| Option | What it does |
+|---|---|
+| `--port <port>` or `--port auto` | Connects a board with a USB cable. A green ring on the map means the board's light is correct. |
+| `--bridge <port>` | Connects the bridge. Alarms in the simulator reach the real boards over radio, and the other way around. |
+| `--echo` | Shows everything the boards print in the terminal |
+
+Commands you can type to a board:
+
+| Command | What it does |
+|---|---|
+| `b` | Presses the button |
+| `a9` | Pretends that room 9 raises an alarm |
+| `d9` | Removes the alarm from room 9 |
+| `c` | Removes all alarms |
+| `s` | Shows the status |
+| `x`, `l`, `r`, `o` | Tests the lights |
+
+## Tests
+
+```bash
+sh host_test/run_sim.sh       # 18 boards, the way out and signatures
+sh host_test/run_extra.sh     # Group K's library, the bridge and the whole chain
+python3 sim/test_sim.py       # the simulator calculates like the boards
+python3 sim/test_serial.py    # the USB connection
 ```
 
-## Troubleshooting
+You need `g++`, OpenSSL and `pip install -r sim/requirements.txt`. The tests also run automatically on GitHub. All test cases, and what can only be tested with real boards, are in [docs/testfall_comm.md](docs/testfall_comm.md) (in Swedish).
 
-| Problem | Fix |
-| ------- | --- |
-| Build stops with `[load_env]` | Run `tools/setup.py` and read the message |
-| Nodes do not hear each other | Same `ESPNOW_CHANNEL` and `GROUP_KEY` on all boards |
-| Node shows `ERROR` / wrong arrows | Check that `NODE_ID` exists in `topology.json` |
-| Port not found | Data cable (not charge-only), USB driver (CP210x/CH340). Linux: `sudo usermod -aG dialout $USER` |
-| Port busy / access denied | Close Serial Monitor or stop the simulator |
-| Upload hangs on "Connecting..." | Hold **BOOT** while the upload starts |
-| Simulator does not start | Python 3.9+, or try `--http 8080` |
-| Red ring around a board | Check node ID; run with `--echo` to see its output |
+## Folders
 
-## Security and Limitations
+| Folder | Contents |
+|---|---|
+| `src/` | The code for the boards |
+| `src/comm_resq/` | The list of the boards' MAC addresses |
+| `src/bridge/` | The code for the bridge |
+| `comm/` | Group K's library (do not change) |
+| `sim/` | The simulator |
+| `host_test/` | Tests that run on the computer |
+| `docs/` | Maps and documentation |
 
-- Use the random group key from `tools/setup.py`. One compromised node exposes the shared key for the whole network.
-- HMAC authenticates messages but does not encrypt them or guarantee delivery.
-- Distances are estimated, radio can be disturbed, and the system is not certified. A real deployment would need hardware validation, fault-tolerance testing and safety certification.
+## If something does not work
 
-## Authors
+| Problem | What to do |
+|---|---|
+| `.env saknas` (.env is missing) | Run `python3 tools/setup.py <number>` |
+| The board prints `VARNING` about the MAC | Write the board's MAC in `nodes_mac.h` and upload again |
+| The boards cannot hear each other | Check that all boards have the same `GROUP_KEY` and the same `nodes_mac.h` |
+| The computer cannot find the board | Use a data cable and install the CP210x or CH340 driver |
+| The port is busy | Close the other program that uses the port |
 
-Anas Diasso ([GitHub](https://github.com/AnasDiasso)) 
- Kelly Li ([GitHub](https://github.com/kellywy)) 
- Martin Vasilevski ([GitHub](https://github.com/MartinVasilevski)) 
- Sally Shir Ali ([GitHub](https://github.com/Sally-zsa)) 
- Said Mousa Isman
+## Made by
 
-
+Anas Diasso, Kelly Li, Martin Vasilevski, Sally Shir Ali and Said Mousa Isman

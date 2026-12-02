@@ -7,6 +7,7 @@ resQ-simulator: en karta i webbläsaren som visar vad som händer mellan noderna
   python3 sim/server.py --port COM3 --port COM5  flera kort
   python3 sim/server.py --exec "host_test/node_host 3"   nod som datorprogram (test utan kort)
   python3 sim/server.py --port auto --echo       visa kortets Serial-text i terminalen (som Serial Monitor)
+  python3 sim/server.py --bridge COM7            bryggnod (K-ID 32): virtuella noder larmar riktiga kort över radio
 
 Öppna sedan http://127.0.0.1:8000. Klicka på en nod för att larma/stänga av den.
 Riktiga kort kopplas via USB (Serial 115200) och ska heta olika NODE_ID. Stäng PlatformIOs Serial Monitor
@@ -29,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import routing  # noqa: E402
 import lampview  # noqa: E402
+import alarmcodec  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALARM_S = 300  # larm gäller 5 minuter, som i noden
@@ -136,6 +138,194 @@ class ProcBoard(Board):
         self.hub.changed()
 
 
+class BridgeBoard(Board):
+    """Bryggnoden (K-ID 32, src/bridge/) på USB: kopplar simulatorns virtuella noder till riktiga kort över
+    Grupp K:s radionät. Protokollet (en rad per meddelande) beskrivs i src/bridge/bridge_proto.h:
+
+      till bryggan    TX <28 hex>           larmpaket som simulatorn har signerat för en virtuell nod
+      från bryggan    RX <K-ID> <28 hex>    larmpaket från radionätet (bryggan kontrollerar inte HMAC)
+                      LINK <K-ID> up|down, TXOK, ERR <orsak>, BRIDGE READY <K-ID>
+
+    Hubben skickar samma textkommandon som till sladdkopplade kort (a<nod>, d<nod>, c). Bryggan gör om dem
+    till signerade paket. Bara larm som simulatorn själv har startat skickas ut, så ett larm som kom från
+    radion skickas aldrig tillbaka. Ett paket som simulatorn själv har skickat och som kommer tillbaka
+    (eko) tillämpas inte igen."""
+
+    REANNOUNCE_S = 10.0  # som REANNOUNCE_MS i noden: broadcast har ingen ACK
+    CANCEL_RESEND_S = 2.0  # som CANCEL_RESEND_MS i noden
+    BRIDGE_ID = 32
+    COMM_ID_OFFSET = 4  # K-ID = nod + 4 (src/comm_ids.h)
+
+    def __init__(self, hub, port, key, opener=None):
+        super().__init__(hub, f"brygga {port}")
+        self.port = port
+        self.is_bridge = True
+        self.codec = alarmcodec.AlarmCodec(key)
+        self.opener = opener
+        self.ser = None
+        self.own = deque(maxlen=1024)  # (nod, nonce) som simulatorn själv har skickat
+        self.own_set = set()
+        self.announced = {}  # nod -> senaste ALERT (bara larm som simulatorn startat)
+        self.cancel_again = {}  # nod -> när avstängningen skickas en gång till
+        self.radio_nodes = set()  # riktiga kort som har hörts på radion (nod = K-ID - 4)
+        self.stats = {"tx": 0, "rx": 0, "bad": 0, "dup": 0, "echo": 0, "err": 0}
+
+    # --- till bryggan ---
+    def _send_line(self, text):
+        with self.wlock:
+            if self.ser is not None:
+                try:
+                    self.ser.write(text.encode())
+                except Exception:
+                    pass
+
+    def _remember_own(self, sender, nonce):
+        if len(self.own) == self.own.maxlen:
+            self.own_set.discard(self.own[0])
+        self.own.append((sender, nonce))
+        self.own_set.add((sender, nonce))
+
+    def send(self, command, sender):
+        pkt, nonce = self.codec.encode(command, sender)
+        self._remember_own(sender, nonce)
+        self.stats["tx"] += 1
+        self._send_line(f"TX {pkt.hex().upper()}\n")
+
+    def write(self, text):
+        """Kommandon från hubben (samma som till sladdkopplade kort)."""
+        now = time.monotonic()
+        for cmd in text.split("\n"):
+            cmd = cmd.strip()
+            if len(cmd) > 1 and cmd[0] == "a" and cmd[1:].isdigit():
+                nid = int(cmd[1:])
+                if nid in self.hub.topo.nodes:
+                    self.cancel_again.pop(nid, None)
+                    self.announced[nid] = now
+                    self.send(alarmcodec.CMD_ALERT, nid)
+            elif len(cmd) > 1 and cmd[0] == "d" and cmd[1:].isdigit():
+                self._cancel(int(cmd[1:]), now)
+            elif cmd == "c":
+                for nid in list(self.announced):
+                    self._cancel(nid, now)
+
+    def _cancel(self, nid, now):
+        if nid in self.announced:  # bara larm som simulatorn själv har startat
+            del self.announced[nid]
+            self.cancel_again[nid] = now + self.CANCEL_RESEND_S
+            self.send(alarmcodec.CMD_CANCEL, nid)
+
+    def tick(self, now=None):
+        """Upprepar aktiva virtuella larm var 10:e sekund och avstängningen en gång efter 2 s."""
+        now = time.monotonic() if now is None else now
+        with self.hub.cond:
+            for nid, last in list(self.announced.items()):
+                a = self.hub.alarms.get(nid)
+                if a is None or a.get("origin") != "simulerad":
+                    del self.announced[nid]  # larmet gick ut eller togs över
+                elif now - last >= self.REANNOUNCE_S:
+                    self.announced[nid] = now
+                    self.send(alarmcodec.CMD_ALERT, nid)
+            for nid, due in list(self.cancel_again.items()):
+                if now >= due:
+                    del self.cancel_again[nid]
+                    if nid not in self.announced:
+                        self.send(alarmcodec.CMD_CANCEL, nid)
+
+    def announce_all(self):
+        """Efter (om)start av bryggan: skicka alla virtuella larm som pågår."""
+        with self.hub.cond:
+            for nid, a in self.hub.alarms.items():
+                if a.get("origin") == "simulerad":
+                    self.write(f"a{nid}\n")
+
+    # --- från bryggan ---
+    def handle_line(self, line):
+        line = line.strip()
+        if not line:
+            return
+        if self.hub.echo:
+            print(f"[brygga] {line}", flush=True)
+        parts = line.split()
+        if parts[0] == "RX" and len(parts) == 3:
+            self._on_rx(parts[1], parts[2])
+        elif parts[0] == "LINK" and len(parts) == 3:
+            kid = parts[1]
+            who = f"K-ID {kid}"
+            if kid.isdigit() and self.COMM_ID_OFFSET < int(kid) < self.BRIDGE_ID:
+                who += f" (nod {int(kid) - self.COMM_ID_OFFSET})"
+            self.hub.log(f"Radio: {who} {'hörs' if parts[2] == 'up' else 'tappad'}", "info" if parts[2] == "up" else "varning")
+        elif parts[0] == "BRIDGE" and len(parts) >= 2 and parts[1] == "READY":
+            self.connected = True
+            self.hub.log(f"Bryggnoden på {self.port} är redo ({line})", "info")
+            self.announce_all()
+            self.hub.changed()
+        elif parts[0] == "ERR":
+            self.stats["err"] += 1
+            self.hub.log(f"Bryggan: {line}", "fel")
+        elif parts[0].startswith("VARNING"):
+            self.hub.log(f"Bryggan: {line}", "varning")
+
+    def _on_rx(self, src, hexdata):
+        try:
+            kid = int(src)
+            data = bytes.fromhex(hexdata)
+        except ValueError:
+            self.stats["bad"] += 1
+            return
+        r = self.codec.check(data)
+        if r is None:  # fel längd, okänt kommando eller fel HMAC (fel nyckel / ändrat paket)
+            self.stats["bad"] += 1
+            self.hub.log(f"Radio: paket från K-ID {kid} avvisat (signaturen stämmer inte)", "varning")
+            return
+        command, sender, nonce = r
+        if (sender, nonce) in self.own_set:  # vårt eget paket som kommit tillbaka
+            self.stats["echo"] += 1
+            return
+        if not self.codec.remember(sender, nonce):  # samma paket en gång till (kopia eller uppspelning)
+            self.stats["dup"] += 1
+            return
+        self.stats["rx"] += 1
+        if kid == sender + self.COMM_ID_OFFSET:
+            self.radio_nodes.add(sender)  # kortet skickade sitt eget larm: det är ett riktigt kort
+        self.hub.on_radio(self, command, sender, kid)
+
+    def run(self):
+        while True:
+            try:
+                if self.opener is not None:
+                    self.ser = self.opener()
+                else:
+                    import serial
+
+                    self.ser = serial.Serial(self.port, BAUD, timeout=0.3)
+                self.hub.log(f"Ansluten till bryggnoden på {self.port}", "info")
+                self.hub.changed()
+                if self.opener is None:
+                    time.sleep(2.0)  # kortet startar om när porten öppnas
+                self._send_line("h\n")  # bryggan svarar BRIDGE READY
+                buf = b""
+                while True:
+                    chunk = self.ser.read(256)
+                    if chunk:
+                        buf += chunk
+                        while b"\n" in buf:
+                            line, buf = buf.split(b"\n", 1)
+                            self.handle_line(line.decode(errors="replace"))
+                    self.tick()
+            except ImportError:
+                self.hub.log("pyserial saknas. Installera med: pip install pyserial", "fel")
+                return
+            except Exception as e:
+                if self.connected:
+                    self.hub.log(f"Tappade kontakten med bryggnoden på {self.port}: {e}", "fel")
+                self.connected = False
+                self.ser = None
+                self.hub.changed()
+                if self.opener is not None:
+                    return
+                time.sleep(3.0)
+
+
 # ---------------------------------------------------------------------------
 # Hubben: all gemensam status
 # ---------------------------------------------------------------------------
@@ -196,6 +386,30 @@ class Hub:
         for b in self.boards:
             if b.connected and b is not skip:
                 b.write(text)
+
+    def radio_board_for(self, node_id):
+        """Bryggan om nod node_id är ett riktigt kort som hörts på radion (men inte är sladdkopplat)."""
+        for b in self.boards:
+            if getattr(b, "is_bridge", False) and node_id in b.radio_nodes:
+                return b
+        return None
+
+    # --- larm från radionätet (via bryggnoden), redan kontrollerade (HMAC, dubblett, eko) ---
+    def on_radio(self, bridge, command, sender, kid):
+        with self.cond:
+            if sender not in self.topo.nodes:
+                self.log(f"Radio: larm från okänd nod {sender} (K-ID {kid}) ignoreras", "varning")
+                return
+            via = "radio" if kid != BridgeBoard.BRIDGE_ID else "radio, annan brygga"
+            if command == alarmcodec.CMD_ALERT:
+                if sender not in self.alarms:
+                    self.alarms[sender] = {"until": time.monotonic() + ALARM_S, "origin": via}
+                    self.log(f"Larm från {self.node_name(sender)} ({via}, K-ID {kid})", "larm")
+            elif command == alarmcodec.CMD_CANCEL:
+                if sender in self.alarms:
+                    del self.alarms[sender]
+                    self.log(f"Larmet från {self.node_name(sender)} är slut (avstängt, {via})", "info")
+            self.changed()
 
     # --- händelser från korten ---
     def on_line(self, board, line):
@@ -321,6 +535,9 @@ class Hub:
                 self.log(f"Tryck på knappen på kortet ({self.node_name(nid)})", "info")
                 real.write("b\n")
                 return
+            if self.radio_board_for(nid) is not None:  # riktigt kort på radion: simulatorn får inte larma i dess namn
+                self.log(f"{self.node_name(nid)} är ett riktigt kort i radionätet. Tryck på knappen på kortet.", "varning")
+                return
             if nid in self.alarms:  # virtuell nod: stäng av
                 del self.alarms[nid]
                 self.log(
@@ -428,6 +645,8 @@ class Hub:
                         "node_id": b.node_id,
                         "connected": b.connected,
                         "signal": b.signal,
+                        "bridge": getattr(b, "is_bridge", False),
+                        "radio_nodes": sorted(getattr(b, "radio_nodes", ())),
                     }
                     for b in self.boards
                 ],
@@ -543,12 +762,16 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def build(args_ports, args_exec, topo_path=None):
+def build(args_ports, args_exec, topo_path=None, bridge=None, key=None, bridge_opener=None):
     hub = Hub(routing.Topology(topo_path or os.path.join(ROOT, "topology.json")))
     for p in args_ports:
         hub.boards.append(SerialBoard(hub, p))
     for c in args_exec:
         hub.boards.append(ProcBoard(hub, c))
+    if bridge:
+        if key is None:
+            raise ValueError("--bridge kräver GROUP_KEY")
+        hub.boards.append(BridgeBoard(hub, bridge, key, opener=bridge_opener))
     return hub
 
 
@@ -583,7 +806,17 @@ def main():
         default="127.0.0.1",
         help="adress att lyssna på (standard bara den här datorn)",
     )
+    ap.add_argument(
+        "--bridge",
+        default=None,
+        help="seriell port till bryggnoden (K-ID 32, pio run -e bridge). Nyckeln läses ur .env (GROUP_KEY)",
+    )
     a = ap.parse_args()
+    key = None
+    if a.bridge:
+        key, err = alarmcodec.load_group_key(ROOT)
+        if err:
+            sys.exit(f"--bridge: {err}")
 
     if (
         "auto" in a.port
@@ -607,8 +840,10 @@ def main():
             print("Hittade kort på:", ", ".join(found))
         a.port += found
 
-    hub = build(a.port, a.exec)
-    if not a.port and not a.exec:
+    hub = build(a.port, a.exec, bridge=a.bridge, key=key)
+    if a.bridge:
+        print(f"Bryggnod på {a.bridge}: virtuella noder larmar riktiga kort över Grupp K:s radionät.")
+    if not a.port and not a.exec and not a.bridge:
         print("Inget kort anslutet: alla noder är virtuella (bara simulering).")
         try:
             from serial.tools import list_ports
