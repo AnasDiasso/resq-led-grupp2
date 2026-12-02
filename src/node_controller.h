@@ -37,6 +37,10 @@ public:
 
     void onButtonPressed();                      // larma eller stäng av eget larm (public för test)
     LedSignal signal() const { return ledGuidance.current(); }
+    uint16_t servoUs() const { return ledGuidance.servoUs(); }   // servons pulsbredd, 0 = ingen servo (för test)
+
+    // Hallnoderna 7, 10 och 12 har en vågrät lampa på en servo. Styrs av NODE_ID, så samma kod går på alla kort.
+    static bool hasServo(uint8_t id) { return id == 7 || id == 10 || id == 12; }
     uint32_t alarms() const { return alarmMask; }
 
     bool hasRecentMotion() const {

@@ -44,6 +44,7 @@ static const char *signalName(LedSignal s) {
 
 void NodeController::begin(uint8_t nodeId) {
     ledGuidance.begin();
+    ledGuidance.enableServo(hasServo(nodeId));  // bara hallnoderna 7, 10, 12. Övriga: ingen LEDC
     mmwave_setup();
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     Serial.println();
@@ -335,6 +336,7 @@ void NodeController::finishCapture() {
         updateState();
     } else if (cmd == 'n') {
         selfIdx = idx;
+        ledGuidance.enableServo(hasServo((uint8_t)value));   // testkommandot n7 ger servon, n5 stänger av den
         own = Own::NONE;
         Serial.print("Det har kortet ar nu nod ");
         Serial.println((unsigned long)value);

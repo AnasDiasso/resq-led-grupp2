@@ -53,6 +53,16 @@ mt_try ok  "riktiga nodes_mac.h"  "$(cat src/comm_resq/nodes_mac.h)"
 if [ $mt_fails -eq 0 ]; then r=PASS; else r=FAIL; status=1; fi
 echo "RESULT HT-COM-16 $r $mt_checks kontroller, $mt_fails fel  nodes_mac.h: K-ID 1-4, fel K-ID och dubbletter stoppas vid kompilering"
 
+# ---- 2b. extra_test: lampor och servo (HT-LED) -----------------------------------------------------
+if g++ -std=c++14 -Wall -Wextra $INC host_test/extra_test.cpp host_test/fake/fake_arduino.cpp host_test/fake/fake_mmwave.cpp \
+        host_test/crypto_host.cpp src/node_controller.cpp src/led_guidance.cpp src/route.cpp src/lamp_rule.cpp src/protocol.cpp \
+        -lcrypto -o "$OUT/extra_test"; then
+    "$OUT/extra_test" || status=1
+else
+    echo "RESULT extra_test FAIL bygget misslyckades"
+    status=1
+fi
+
 # ---- 3. test_bridge ------------------------------------------------------------------------------
 python3 -u sim/test_bridge.py || status=1
 

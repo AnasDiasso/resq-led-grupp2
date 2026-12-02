@@ -75,6 +75,9 @@ You need an ESP32-WROOM-32, a button and three lights (LEDs), each with a 220–
 | Green light: go this way | 23 |
 | Yellow light: do not go this way | 22 |
 | mmWave sensor | 16 and 17 |
+| Servo signal (only hall nodes 7, 10 and 12) | 18 |
+
+The hall nodes 7, 10 and 12 have a horizontal light on a servo that turns left or right towards the way out. Power the servo from 5 V (VIN or USB), not from the 3V3 pin, and connect its ground to the board's GND. The servo is switched on by `NODE_ID` in `.env`, so the same code works on every board.
 
 ## How it works
 
