@@ -416,6 +416,7 @@ function render() {
     let st = '';
     if (n && n.real_signal != null) st = n.match === false ? `<span class="bad">visar ${n.real_signal}, simuleringen ${n.mode === 'NONE' ? 'OFF' : n.mode}</span>`
       : (n.match === true ? `<span class="ok">visar ${n.real_signal} (stämmer)</span>` : `visar ${n.real_signal}`);
+    if (x.bridge) return `<div class="board"><b>${x.label}</b><br>${x.connected ? 'brygga, K-ID 32' : '<span class="bad">ej ansluten</span>'}<br>${x.radio_nodes.length ? 'riktiga kort på radion: ' + x.radio_nodes.join(', ') : 'inga kort hörda på radion än'}</div>`;
     return `<div class="board"><b>${x.label}</b><br>${x.connected ? (x.node_id ? 'nod ' + x.node_id : 'väntar på nodnummer…') : '<span class="bad">ej ansluten</span>'}<br>${st}</div>`;
   }).join('') : '<span class="none">Inga kort anslutna. Alla noder är virtuella. Starta med <code>--port COM3</code> för att koppla ett kort.</span>';
   const tray = document.getElementById('tray'), gone = state.nodes.filter(n => n.removed);
