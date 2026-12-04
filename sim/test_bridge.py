@@ -234,6 +234,60 @@ def test_ready_and_link():
     end("HT-COM-26", "BRIDGE READY skickar pågående larm, LINK och ERR loggas")
 
 
+def test_hello_rings():
+    begin()
+    hub, bridge, ser = make_hub()
+
+    def radio():
+        return {n["id"]: n["radio"] for n in hub.snapshot()["nodes"]}
+
+    check(all(v is None for v in radio().values()), "innan något hörts ska ingen nod ha ring")
+    bridge.handle_line("HELLO 14")  # nod 10
+    bridge.handle_line("HELLO 12")  # nod 8
+    bridge.handle_line("HELLO 3")  # K:s kort: inte en av våra noder
+    bridge.handle_line("HELLO 32")  # bryggan själv
+    r = radio()
+    check(r[10] is True and r[8] is True and r[1] is None, f"HELLO ska ge grön ring på nod 10 och 8: {r}")
+    check(next(b for b in hub.snapshot()["boards"] if b["bridge"])["linked"] == [8, 10], "bryggan ska lista uppkopplade noder")
+    texts = [e["text"] for e in hub.events]
+    check(any("uppkopplad (K-ID 14)" in t for t in texts), f"uppkopplingen ska loggas: {texts[:3]}")
+    v = hub.version
+    bridge.handle_line("HELLO 14")
+    check(hub.version == v, "en HELLO till från en uppkopplad nod ska inte rita om")
+    t0 = time.monotonic()
+    bridge._on_hello(14, t0 + 5)  # nod 10 hörs fortfarande, nod 8 tystnar
+    bridge.tick(t0 + 8)
+    st = bridge.radio_status(t0 + 8)
+    check(st.get(10) is True and st.get(8) is False, f"efter 7 s utan HELLO ska nod 8 vara tappad: {st}")
+    check(any("Dörr plan 3" in t and "hörs inte längre" in t for t in (e["text"] for e in hub.events)), "tappad nod ska loggas")
+    bridge._on_hello(12, t0 + 9)
+    check(bridge.radio_status(t0 + 9).get(8) is True, "nod 8 ska bli grön igen när den hörs")
+    bridge.handle_line("LINK 14 down")
+    check(radio()[10] is False, "LINK down från K ska ge tappad nod direkt")
+    end("HT-COM-28", "HELLO ger grön ring, tystnad i 7 s eller LINK down ger grå ring, K:s kort och bryggan ignoreras")
+
+
+def test_lost_node_blocks_route():
+    begin()
+    hub, bridge, ser = make_hub()
+    hub.click(3)  # vänster trapphus larmar: nod 7 går via hallen 10
+    node = lambda i: next(n for n in hub.snapshot()["nodes"] if n["id"] == i)
+    check(node(7)["next"] == 10, f"före: nod 7 ska gå via 10: {node(7)}")
+    bridge.handle_line("HELLO 14")  # nod 10 hörs
+    check(not node(10)["lost"] and node(7)["next"] == 10, "uppkopplad nod påverkar inte vägen")
+    bridge.handle_line("LINK 14 down")  # nod 10 tappas
+    n10, n7 = node(10), node(7)
+    check(n10["lost"] and not n10["removed"] and n10["radio"] is False, f"nod 10 ska visas som tappad: {n10}")
+    want = server.routing.compute(hub.topo, {3}, {10})
+    check(10 not in n7["path"] and n7["mode"] == want[7]["mode"], f"nod 7 får inte gå via den tappade noden: {n7}")
+    for n in hub.snapshot()["nodes"]:
+        check(10 not in n["path"], f"ingen väg får gå genom nod 10: nod {n['id']} {n['path']}")
+    check(hub.removed == set(), "en tappad nod läggs inte bland de borttagna (går inte att lägga tillbaka med musen)")
+    bridge.handle_line("HELLO 14")  # tillbaka
+    check(not node(10)["lost"] and node(7)["next"] == 10, "när nod 10 hörs igen ska vägen gå via den som förut")
+    end("HT-COM-31", "tappad nod visas som borta och vägarna räknas om utan den (samma som korten), tillbaka när den hörs")
+
+
 # ---------------------------------------------------------------------------------------------------
 # Del 2: hela vägen med en riktig NodeController + CommRadio (låtsas-K)
 # ---------------------------------------------------------------------------------------------------
@@ -363,6 +417,8 @@ if __name__ == "__main__":
     test_duplicates_and_echo()
     test_repeat_and_clear()
     test_ready_and_link()
+    test_hello_rings()
+    test_lost_node_blocks_route()
     host = build_host()
     if host is None:
         begin()

@@ -118,7 +118,7 @@ void NodeController::applyRoute() {
         show(LedSignal::OFF);
         return;
     }
-    RouteResult r = computeRoute((uint8_t)selfIdx, alarmMask);
+    RouteResult r = computeRoute((uint8_t)selfIdx, alarmMask, lostMask);
     if (r.isBlocked) {
         show(LedSignal::CROSS);
     } else if (r.hasRoute) {
@@ -166,6 +166,17 @@ void NodeController::printStatus() {
     bool any = false;
     for (int k = 0; k < TOPO_N; k++) {
         if ((alarmMask >> k) & 1UL) {
+            Serial.print(" ");
+            Serial.print((int)TOPO_ID[k]);
+            any = true;
+        }
+    }
+    if (!any) Serial.print(" inga");
+    Serial.println();
+    Serial.print("Tappade noder (vagen gar inte dar):");
+    any = false;
+    for (int k = 0; k < TOPO_N; k++) {
+        if ((lostMask >> k) & 1UL) {
             Serial.print(" ");
             Serial.print((int)TOPO_ID[k]);
             any = true;
@@ -277,6 +288,35 @@ void NodeController::handleRadio(uint32_t now) {
             }
         }
     }
+}
+
+// En nod som hördes förut men har tappats räknas som osäker väg: vägen går inte genom den.
+void NodeController::handlePeers() {
+    if (!radio || selfIdx < 0) return;
+    IRadio::PeerEvent e;
+    bool changed = false;
+    while (radio->pollPeer(e)) {
+        int idx = topoIndexOfId(e.node);
+        if (idx < 0 || idx == selfIdx) continue;
+        uint32_t bit = 1UL << idx;
+        bool wasLost = (lostMask & bit) != 0;
+        if (!e.alive && !wasLost) {
+            lostMask |= bit;
+            Serial.print("Nod ");
+            Serial.print((int)e.node);
+            Serial.println(" hors inte langre: vagen gar inte dar");
+            evt("PEER_LOST", e.node);
+            changed = true;
+        } else if (e.alive && wasLost) {
+            lostMask &= ~bit;
+            Serial.print("Nod ");
+            Serial.print((int)e.node);
+            Serial.println(" hors igen");
+            evt("PEER_BACK", e.node);
+            changed = true;
+        }
+    }
+    if (changed) applyRoute();
 }
 
 void NodeController::expireAlarms(uint32_t now) {
@@ -441,6 +481,7 @@ void NodeController::update() {
     }
 
     handleRadio(now);
+    handlePeers();
     updateOwn(now);
     expireAlarms(now);
 

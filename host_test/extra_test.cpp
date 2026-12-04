@@ -6,6 +6,7 @@
 #include "led_guidance.h"
 #include "node_controller.h"
 #include "route.h"
+#include "lamp_rule.h"
 #include "topology.h"
 
 static int checks = 0, fails = 0;
@@ -27,7 +28,14 @@ struct FakeRadio : IRadio {
     Net *net;
     AlarmCodec codec;
     std::deque<std::vector<uint8_t>> inbox;
+    std::deque<PeerEvent> peers;
     uint32_t nonce = 1;
+    bool pollPeer(PeerEvent &out) override {
+        if (peers.empty()) return false;
+        out = peers.front();
+        peers.pop_front();
+        return true;
+    }
     FakeRadio(Net *n) : net(n), codec(KEY) {}
     void sendAlert(uint8_t s) override;
     void sendCancel(uint8_t s) override;
@@ -161,9 +169,61 @@ static void test_servo_in_world() {
     end_case("HT-LED-29", "18 noder: servon på 7, 10, 12 följer vägvalet, övriga noder har ingen servo");
 }
 
+// ---- HT-LED-30: tappad nod räknas som osäker väg ---------------------------------------------------
+static LedSignal expectFor(int id, uint32_t alarms, uint32_t lost) {
+    int k = topoIndexOfId((uint8_t)id);
+    return lampFor((uint8_t)k, computeRoute((uint8_t)k, alarms, lost));
+}
+
+static void test_lost_peer() {
+    begin_case();
+    World w;
+    w.run(100);
+    const int L = 10;                                    // hallen i mitten tappas
+    const uint32_t lostBit = 1UL << topoIndexOfId(L);
+    w.node(3)->onButtonPressed();                        // vänster trapphus larmar: nod 7 går via 10
+    w.run(200);
+    uint32_t alarms = w.node(7)->alarms();
+    RouteResult before = computeRoute((uint8_t)topoIndexOfId(7), alarms);
+    CHECK(before.hasRoute && TOPO_ID[before.nextIdx] == L, "före: nod 7 ska gå via nod 10");
+    int changed = 0, checked = 0;
+    for (int k = 0; k < TOPO_N; k++) {                   // alla andra noder får höra att nod 10 är tappad
+        if (TOPO_ID[k] == L) continue;
+        static_cast<FakeRadio *>(w.net.radios[k])->peers.push_back({(uint8_t)L, false});
+    }
+    w.run(100);
+    for (int k = 0; k < TOPO_N; k++) {
+        int id = TOPO_ID[k];
+        if (id == L) continue;
+        CHECK(w.nodes[k]->lost() == lostBit, "nod %d ska ha nod 10 som tappad", id);
+        LedSignal want = expectFor(id, alarms, lostBit);
+        CHECK(w.nodes[k]->signal() == want, "nod %d: lampa %d, väntat %d (vägval utan nod 10)", id, (int)w.nodes[k]->signal(), (int)want);
+        if (want != expectFor(id, alarms, 0)) changed++;
+        checked++;
+        RouteResult r = computeRoute((uint8_t)k, alarms, lostBit);
+        CHECK(!r.hasRoute || r.nextIdx < 0 || TOPO_ID[r.nextIdx] != L, "nod %d får inte gå via den tappade noden", id);
+    }
+    CHECK(changed > 0, "minst en nods lampa ska ändras när nod 10 tappas");
+    CHECK(w.node(L)->lost() == 0, "noden själv påverkas inte");
+    printf("     %d noder kontrollerade, %d bytte lampa\n", checked, changed);
+    for (int k = 0; k < TOPO_N; k++) {
+        if (TOPO_ID[k] == L) continue;
+        static_cast<FakeRadio *>(w.net.radios[k])->peers.push_back({(uint8_t)L, true});
+    }
+    w.run(100);
+    for (int k = 0; k < TOPO_N; k++) {
+        if (TOPO_ID[k] == L) continue;
+        CHECK(w.nodes[k]->lost() == 0 && w.nodes[k]->signal() == expectFor(TOPO_ID[k], alarms, 0),
+              "nod %d: när nod 10 hörs igen ska vägen vara som förut", TOPO_ID[k]);
+    }
+    w.node(7)->onButtonPressed();                        // inga larm kvar efter avstängning (tappad nod utan larm: släckt)
+    end_case("HT-LED-30", "tappad nod (PEER_LOST): vägen går inte där, lampan = vägval utan noden; tillbaka när den hörs");
+}
+
 int main() {
     test_servo_pulses();
     test_servo_in_world();
+    test_lost_peer();
     printf("RESULT extra_test %s %d testfall (%d fel), %d kontroller, %d fel\n", fails ? "FAIL" : "PASS", casesRun, casesFailed, checks, fails);
     return fails ? 1 : 0;
 }

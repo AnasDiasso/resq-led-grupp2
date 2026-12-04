@@ -42,6 +42,7 @@ public:
     // Hallnoderna 7, 10 och 12 har en vågrät lampa på en servo. Styrs av NODE_ID, så samma kod går på alla kort.
     static bool hasServo(uint8_t id) { return id == 7 || id == 10 || id == 12; }
     uint32_t alarms() const { return alarmMask; }
+    uint32_t lost() const { return lostMask; }   // bit k = nod k har tappats på radion (för test)
 
     bool hasRecentMotion() const {
         return recentMotion;
@@ -59,6 +60,7 @@ private:
     int      selfIdx = -1;               // index i topologin, -1 = nodens ID finns inte i topology.json
     uint32_t alarmMask = 0;              // bit k = nod med index k larmar
     uint32_t alarmUntil[TOPO_N] = {0};   // när larmet från nod k löper ut (millis)
+    uint32_t lostMask = 0;               // bit k = nod k hördes förut men har tappats: vägen går inte där
 
     // Eget larm
     enum class Own { NONE, ALARMING, CANCELING };
@@ -91,6 +93,7 @@ private:
     void show(LedSignal sig);
     void printHello();
     void handleRadio(uint32_t now);
+    void handlePeers();
     void expireAlarms(uint32_t now);
     void updateOwn(uint32_t now);
     void finishCapture();

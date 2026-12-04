@@ -21,12 +21,21 @@ public:
     // Registrerar K:s callbacks. comm_init() ska redan ha anropats (main.cpp).
     void begin(const uint8_t *groupKey);
 
-    // Anropas i varje varv av loop(): comm_update() och schemalagda kopior.
+    // Anropas i varje varv av loop(): comm_update(), schemalagda kopior och "jag lever" (om påslaget).
     void update();
+
+    // Slår på "jag lever" (RESQ_MSG_HELLO) med nodnumret, en gång direkt och sedan var RESQ_HELLO_MS.
+    // Avstängt från början, så att datortesterna som räknar sändningar inte påverkas.
+    void enableHello(uint8_t node);
 
     void sendAlert(uint8_t sender) override;
     void sendCancel(uint8_t sender) override;
     bool poll(RadioMsg &out) override;
+    bool pollPeer(PeerEvent &out) override;
+
+    // En nod som hörts ("jag lever" eller K:s LINK up) räknas som tappad efter så här lång tystnad
+    // (tre missade "jag lever"), eller direkt när K:s keep-alive säger att den är borta.
+    static const uint32_t PEER_TIMEOUT_MS = 7000;
 
     // Anropas från K:s callbacks (och direkt från datortesterna).
     void handleReceive(uint8_t srcId, uint8_t msgType, const uint8_t *data, uint8_t len);
@@ -40,6 +49,9 @@ public:
         uint32_t badLength = 0;     // rätt typ, fel längd
         uint32_t rejected = 0;      // fel kommando, fel signatur eller dubblett (AlarmCodec)
         uint32_t inboxFull = 0;     // godkänt men kön var full
+        uint32_t helloSent = 0;     // "jag lever" som comm_send tog emot
+        uint32_t helloRx = 0;       // "jag lever" från andra noder
+        uint32_t peerLost = 0;      // noder som har tappats (tystnad eller K:s LINK down)
         uint32_t linkUp = 0;
         uint32_t linkDown = 0;
     };
@@ -67,6 +79,20 @@ private:
     };
     static const int PENDING = 6;
     Pending pending[PENDING];
+
+    uint8_t helloNode = 0;          // 0 = avstängt
+    uint32_t helloDue = 0;
+
+    // Andra noders status, index = nodnummer (1-RESQ_MAX_NODE)
+    bool     peerAlive[RESQ_MAX_NODE + 1] = {false};
+    uint32_t peerSeen[RESQ_MAX_NODE + 1] = {0};
+    static const int PEER_EVENTS = 16;
+    PeerEvent peerEv[PEER_EVENTS];
+    int peerHead = 0;
+    int peerTail = 0;
+    void peerHeard(uint8_t node, uint32_t now);
+    void peerGone(uint8_t node);
+    void pushPeer(uint8_t node, bool alive);
 
     void sendCommand(uint8_t command, uint8_t sender);
     void transmit(const AlarmPacket &pkt);

@@ -16,6 +16,8 @@
 - **Larmpaketet** är samma signerade `AlarmPacket` (14 byte, HMAC-SHA256) som förut. Det ligger i datafältet i K:s meddelande med typen `RESQ_MSG_ALARM` (16) och skickas som broadcast. K:s bibliotek signerar inget, så HMAC och dubblettkontroll görs ovanpå.
 - **Avsändaren** tas ur det signerade paketet, inte ur K:s `src_id`. Därför kan bryggan skicka för alla virtuella noder.
 - **Bryggan** (`pio run -e bridge`) skickar vidare utan att titta i paketen. Simulatorn signerar och kontrollerar.
+- **Uppkopplade kort**: varje nod skickar "jag lever" (`RESQ_MSG_HELLO`, typ 17, 1 byte = nodnumret) som broadcast varannan sekund. Bryggan skriver `HELLO <K-ID>`, och simulatorn ritar en grön ring runt noder som hörts de senaste 7 sekunderna och en grå streckad ring runt noder som tystnat. K:s `LINK` räcker inte, eftersom K:s statuscallback inte anropas när en nod hörs första gången.
+- **Tappade noder är osäker väg**: en nod som har hörts men sedan tystnar i 7 s (eller som K:s keep-alive rapporterar som borta) räknas som tappad. Varje nod (`CommRadio::pollPeer` → `NodeController`, `EVT PEER_LOST`/`PEER_BACK`) och simulatorn räknar då vägen ut utan den: den går inte att passera, men den larmar inte och stänger ingen zon (`computeRoute(…, lostMask)`, samma som en borttagen nod i simulatorn). En nod som aldrig hörts påverkar ingenting. Korten kan se olika saker, eftersom var och en bara hör de noder som når den direkt via radio.
 
 ## Två nummer per kort
 

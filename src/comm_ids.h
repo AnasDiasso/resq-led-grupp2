@@ -16,6 +16,12 @@
 // ANMÄLS TILL GRUPP K I ÄRENDE Ä-001 (se docs/arende_grupp_k.md) innan det används i det gemensamma nätet.
 #define RESQ_MSG_ALARM        16
 
+// "Jag lever": 1 byte (nodnumret) som broadcast var RESQ_HELLO_MS. Används bara för att visa vilka kort
+// som är uppkopplade (bryggan -> simulatorn), eftersom K:s statuscallback inte säger till när en nod
+// hörs första gången. Inte signerat: det styr inga larm eller lampor. ANMÄLS TILL GRUPP K (Ä-001).
+#define RESQ_MSG_HELLO        17
+#define RESQ_HELLO_MS         2000
+
 static inline uint8_t resq_comm_id_for_node(uint8_t node) {
     return (node >= 1 && node <= RESQ_MAX_NODE) ? (uint8_t)(node + RESQ_COMM_ID_OFFSET) : 0;
 }

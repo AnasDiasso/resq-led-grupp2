@@ -7,6 +7,9 @@ Vi använder en meddelandetyp:
 | Typ | Namn | Data | Mottagare |
 |---|---|---|---|
 | 16 | `RESQ_MSG_ALARM` | 14 byte: kommando (1 = larm, 2 = avstängning), nod, nonce (4 byte LE), HMAC-SHA256-tagg (8 byte) | `COMM_NODE_BROADCAST` |
+| 17 | `RESQ_MSG_HELLO` | 1 byte: nodnumret. Skickas varannan sekund från varje nod. | `COMM_NODE_BROADCAST` |
+
+Typ 17 behövs för att visa vilka kort som är uppkopplade. Er statuscallback anropas bara när en nod tappas eller kommer tillbaka, inte när den hörs första gången. **Fråga:** kan `comm_register_status_callback` även anropas med `true` första gången en nod hörs? Då kan vi ta bort typ 17.
 
 Datan är signerad av oss, och biblioteket behöver inte tolka den. Vi skickar inget till `COMM_NODE_SERVER` förrän serverformatet är bestämt (Ä-007).
 

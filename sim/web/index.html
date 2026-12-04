@@ -47,6 +47,7 @@
   .ghost { position: fixed; display: none; pointer-events: none; transform: translate(-50%,-50%); background: var(--blue); color: #fff; padding: 6px 12px; border-radius: 16px; font-weight: 700; z-index: 20; box-shadow: 0 4px 14px rgba(0,0,0,.3); }
   .ghost.ok { background: var(--green); }
 .viewbtn { position: absolute; top: 12px; right: 12px; z-index: 4; display: flex; gap: 10px; align-items: center; font-size: 13px; }
+  #wrap.v3 { padding-top: 56px; }   /* 3D-vy: egen rad ovanför bilden för lutningsreglaget och knappen */
   .viewbtn label { display: flex; gap: 6px; align-items: center; background: rgba(255,255,255,.85); padding: 4px 8px; border-radius: 8px; }
 </style>
 </head>
@@ -57,7 +58,7 @@
 </header>
 <main>
   <div class="card" id="wrap">
-    <div class="viewbtn"><label id="tiltBox" style="display:none">lutning <input type="range" id="tilt" min="30" max="85" value="50"></label><button id="v3" title="Växla mellan platt karta och våningar under varandra">3D-vy</button></div>
+    <div class="viewbtn"><label id="tiltBox" style="display:none">lutning <input type="range" id="tilt" min="30" max="85" value="50"></label><button id="info" title="Visa eller dölj informationsrutan när du håller musen över en nod">Info: på</button><button id="v3" title="Växla mellan platt karta och våningar under varandra">3D-vy</button></div>
     <canvas id="cv"></canvas>
     <div id="tip"></div>
   </div>
@@ -91,6 +92,8 @@
       <div><span class="sw" style="background:#8b8f97"></span> grop: noden är bortdragen. Vägen ut går inte genom platsen (som vid fara), men den larmar inte</div>
       <div><span class="sw" style="background:var(--blue)"></span> blå ring: nod med riktigt kort</div>
       <div><span class="sw" style="background:var(--warn)"></span> röd ring: kortet visar något annat än simuleringen</div>
+      <div><span class="sw" style="background:var(--green)"></span> grön ring: kortet är uppkopplat på radion (bryggan hör det)</div>
+      <div><span class="sw" style="background:#8a8e96"></span> grop med grå streckad ring: kortet har tappats på radion. Vägen ut går inte där, varken i simuleringen eller på korten</div>
     </div>
     <div class="card">
       <h2>Händelser</h2>
@@ -103,7 +106,14 @@ const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
 const tip = document.getElementById('tip');
 const img = new Image();
 let state = null, hover = null, scale = 1;
-const C = { red: '#d70000', green: '#0a9a45', yellow: '#e8a900', blue: '#1e5adc', warn: '#d70000' };
+const C = { red: '#d70000', green: '#0a9a45', yellow: '#e8a900', blue: '#1e5adc', warn: '#d70000', lost: '#8a8e96' };
+const gone = n => n.removed || n.lost;     // borttagen i simuleringen, eller tappad på radion
+function radioRing(n, x, y, r, w) {           // kort på radion: grön ring = hörs (LINK up), grå streckad = tappat
+  if (n.radio == null || n.real) return;      // sladdkopplade kort har redan sin ring
+  ctx.strokeStyle = n.radio ? C.green : C.lost; ctx.lineWidth = w;
+  if (!n.radio) ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+}
 
 img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; applyView(); };
 img.src = '/karta.png';
@@ -213,6 +223,8 @@ function runner(pts, t) {                     // en puls som löper längs väge
 
 // ---------- 3D-vy: våningarna som plan under varandra ----------
 let view3d = false, L3 = null, tilt = 0.5;
+let showInfo = true;   // informationsrutan vid hovring, kan stängas av med Info-knappen
+try { showInfo = localStorage.getItem('showInfo') !== '0'; } catch (e) {}
 try { view3d = localStorage.getItem('view3d') === '1'; const tv = parseFloat(localStorage.getItem('tilt3d')); if (tv >= 0.3 && tv <= 0.85) tilt = tv; } catch (e) {}
 const SL = { 1: [95, 358], 2: [400, 640], 3: [676, null] };   // var våningarna ligger i bilden (y uppifrån, utan de mörka banden)
 let SLB = null;                                               // tätt omslutande ruta per våning (utan vit marginal)
@@ -262,6 +274,7 @@ function applyView() {
   if (img.naturalWidth) { cv.width = L3 ? L3.w : img.naturalWidth; cv.height = L3 ? L3.h : img.naturalHeight; }
   const b = document.getElementById('v3'); if (b) b.textContent = view3d ? '2D-vy' : '3D-vy';
   const t = document.getElementById('tiltBox'); if (t) t.style.display = view3d ? 'flex' : 'none';
+  document.getElementById('wrap').classList.toggle('v3', view3d);
   draw();
 }
 function pt(n) {
@@ -272,7 +285,7 @@ function draw3d(t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const byId = Object.fromEntries(state.nodes.map(n => [n.id, n]));
   const proj = (f, x, y) => { const M = L3.f[f].M; return [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]]; };
-  const alarmFloor = {}; state.nodes.forEach(n => { if (n.mode === 'X' && !n.removed) alarmFloor[n.floor] = true; });
+  const alarmFloor = {}; state.nodes.forEach(n => { if (n.mode === 'X' && !gone(n)) alarmFloor[n.floor] = true; });
   const pulse = 0.5 + 0.5 * Math.sin(t / 250);
   // trapphusschakt: en tunn streckad linje bakom plattorna, som går ner genom alla våningar och syns i mellanrummen
   for (const [a, b] of state.links || []) {
@@ -321,16 +334,17 @@ function draw3d(t) {
     const F = L3.f[n.floor], b = F.b;
     ctx.save(); ctx.setTransform(...F.M);
     ctx.beginPath(); ctx.rect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.clip();
-    if (n.mode === 'X' && !n.removed) wave(n, t);
-    if (n.removed) pit(n, true);
+    if (n.mode === 'X' && !gone(n)) wave(n, t);
+    if (gone(n)) pit(n, true);
     ctx.restore();
   }
   for (const n of state.nodes) {
     const p = pt(n);
-    if (n.removed) { ctx.fillStyle = '#555a63'; ctx.font = 'bold 20px system-ui'; ctx.fillText(n.id + ' saknas', p[0] + 18, p[1] - 12); continue; }
+    if (gone(n)) { radioRing(n, p[0], p[1], 19, 5); ctx.fillStyle = '#555a63'; ctx.font = 'bold 20px system-ui'; ctx.fillText(n.id + (n.lost ? ' tappad' : ' saknas'), p[0] + 18, p[1] - 12); continue; }
     drawLamp3d(n);
     if (n.mode === 'NONE' && !n.view) { ctx.fillStyle = C.red; ctx.font = 'bold 30px system-ui'; ctx.fillText('?', p[0] - 8, p[1] - 14); }
     if (n.real) { ctx.strokeStyle = n.match === false ? C.warn : (n.match === true ? C.green : C.blue); ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(p[0], p[1], 19, 0, 7); ctx.stroke(); }
+    radioRing(n, p[0], p[1], 19, 5);
     ctx.fillStyle = C.blue; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(p[0], p[1], 10, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#111'; ctx.font = 'bold 20px system-ui'; ctx.fillText(n.id, p[0] + 13, p[1] - 14);
@@ -364,10 +378,10 @@ function draw(t = performance.now()) {
     ctx.stroke();
     if (!REDUCED) runner(pathPoints(hover, byId), t);
   }
-  for (const n of state.nodes) if (n.mode === 'X' && !n.removed) wave(n, t);
+  for (const n of state.nodes) if (n.mode === 'X' && !gone(n)) wave(n, t);
 
   for (const n of state.nodes) {
-    if (n.removed) { pit(n); continue; }
+    if (gone(n)) { pit(n); radioRing(n, n.x, n.y, 24, 6); continue; }
     if (drawLamps(n)) {
       // lamporna ritade av bilden; ingen pil behövs
     } else if (n.mode === 'LEFT' || n.mode === 'RIGHT') {
@@ -388,6 +402,7 @@ function draw(t = performance.now()) {
       ctx.strokeStyle = n.match === false ? C.warn : (n.match === true ? C.green : C.blue);
       ctx.lineWidth = 6; ctx.beginPath(); ctx.arc(n.x, n.y, 24, 0, 7); ctx.stroke();
     }
+    radioRing(n, n.x, n.y, 24, 6);
     ctx.fillStyle = C.blue; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(n.x, n.y, 12, 0, 7); ctx.fill(); ctx.stroke();
     ctx.fillStyle = '#111'; ctx.font = 'bold 22px system-ui'; ctx.fillText(n.id, n.x + 16, n.y - 18);
@@ -401,7 +416,7 @@ function draw(t = performance.now()) {
 
 // animationsloop: går bara när något rör sig
 function needAnim() {
-  return !REDUCED && state && (state.nodes.some(n => n.mode === 'X' && !n.removed) || (hover && hover.path.length));
+  return !REDUCED && state && (state.nodes.some(n => n.mode === 'X' && !gone(n)) || (hover && hover.path.length));
 }
 function loop(t) { draw(t); if (needAnim()) requestAnimationFrame(loop); else animOn = false; }
 function kick() { if (!animOn && needAnim()) { animOn = true; requestAnimationFrame(loop); } }
@@ -416,11 +431,11 @@ function render() {
     let st = '';
     if (n && n.real_signal != null) st = n.match === false ? `<span class="bad">visar ${n.real_signal}, simuleringen ${n.mode === 'NONE' ? 'OFF' : n.mode}</span>`
       : (n.match === true ? `<span class="ok">visar ${n.real_signal} (stämmer)</span>` : `visar ${n.real_signal}`);
-    if (x.bridge) return `<div class="board"><b>${x.label}</b><br>${x.connected ? 'brygga, K-ID 32' : '<span class="bad">ej ansluten</span>'}<br>${x.radio_nodes.length ? 'riktiga kort på radion: ' + x.radio_nodes.join(', ') : 'inga kort hörda på radion än'}</div>`;
+    if (x.bridge) return `<div class="board"><b>${x.label}</b><br>${x.connected ? 'brygga, K-ID 32' : '<span class="bad">ej ansluten</span>'}<br>${x.linked.length ? 'uppkopplade på radion: nod ' + x.linked.join(', ') : 'inga kort hörda på radion än'}</div>`;
     return `<div class="board"><b>${x.label}</b><br>${x.connected ? (x.node_id ? 'nod ' + x.node_id : 'väntar på nodnummer…') : '<span class="bad">ej ansluten</span>'}<br>${st}</div>`;
   }).join('') : '<span class="none">Inga kort anslutna. Alla noder är virtuella. Starta med <code>--port COM3</code> för att koppla ett kort.</span>';
-  const tray = document.getElementById('tray'), gone = state.nodes.filter(n => n.removed);
-  const trayHtml = gone.length ? gone.map(n => `<span class="chip loose" data-id="${n.id}" title="Dubbelklicka eller dra till gropen på kartan">nod ${n.id}</span>`).join('')
+  const tray = document.getElementById('tray'), removedNodes = state.nodes.filter(n => n.removed);
+  const trayHtml = removedNodes.length ? removedNodes.map(n => `<span class="chip loose" data-id="${n.id}" title="Dubbelklicka eller dra till gropen på kartan">nod ${n.id}</span>`).join('')
     : '<span class="none">Inga. Dra en nod bort från kartan för att ta bort den.</span>';
   if (tray.dataset.h !== trayHtml) { tray.innerHTML = trayHtml; tray.dataset.h = trayHtml; }   // rita bara om när något ändrats, annars tappas noden mitt i draget
   document.getElementById('log').innerHTML = state.events.map(e => `<div class="${e.kind}"><span class="t">${e.t}</span>${e.text}</div>`).join('');
@@ -451,9 +466,10 @@ function toCanvas(ev) {
 const post = (u, id) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
 
 function showTip(ev, n) {
-  if (!n || (drag && drag.moved)) { tip.style.display = 'none'; return; }
+  if (!n || !showInfo || (drag && drag.moved)) { tip.style.display = 'none'; return; }
   let route = '';
-  if (n.removed) route = '<b>saknas</b>, platsen är ledig';
+  if (n.lost) route = '<b>tappad på radion</b>, vägen går inte här';
+  else if (n.removed) route = '<b>saknas</b>, platsen är ledig';
   else if (n.mode === 'X') route = '<b>larmar</b> (stängd för alla andra)<br>' + (n.path.length
       ? `väg ut härifrån: ${n.path.join(' → ')}<br>ca ${n.meters.toFixed(1)} m`
       : 'ingen väg ut härifrån utan att gå genom larmet');
@@ -492,8 +508,8 @@ cv.addEventListener('pointermove', ev => {
     draw(); return;
   }
   const n = nodeAt(ev);
-  if (n !== hover) { hover = n && !n.removed ? n : null; draw(); kick(); }
-  cv.style.cursor = n && !n.removed ? 'grab' : '';
+  if (n !== hover) { hover = n && !gone(n) ? n : null; draw(); kick(); }
+  cv.style.cursor = n && !gone(n) ? 'grab' : '';
   showTip(ev, n);
 });
 cv.addEventListener('pointerup', ev => {
@@ -531,6 +547,14 @@ document.getElementById('tray').addEventListener('pointerup', ev => {
   if (Math.hypot(pt(n)[0] - x, pt(n)[1] - y) < 55) post('/api/restore', drag.id);       // släppt på sin grop
   drag = null; ghost.style.display = 'none'; ghost.classList.remove('ok');
 });
+const infoBtn = document.getElementById('info');
+infoBtn.textContent = showInfo ? 'Info: på' : 'Info: av';
+infoBtn.onclick = () => {
+  showInfo = !showInfo;
+  infoBtn.textContent = showInfo ? 'Info: på' : 'Info: av';
+  try { localStorage.setItem('showInfo', showInfo ? '1' : '0'); } catch (e) {}
+  if (!showInfo) tip.style.display = 'none';
+};
 document.getElementById('v3').onclick = () => { view3d = !view3d; try { localStorage.setItem('view3d', view3d ? '1' : '0'); } catch (e) {} applyView(); kick(); };
 document.getElementById('tilt').value = Math.round(tilt * 100);
 document.getElementById('tilt').oninput = e => { tilt = e.target.value / 100; try { localStorage.setItem('tilt3d', tilt); } catch (x) {} if (view3d) applyView(); };
