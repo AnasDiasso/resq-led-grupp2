@@ -40,6 +40,19 @@ void CommRadio::update() {
             p.due = now + REPEAT_GAP_MS;
         }
     }
+    for (uint8_t n = 1; n <= RESQ_MAX_NODE; n++) {   // tystnad: tappad
+        if (peerAlive[n] && timeReached(now, peerSeen[n] + PEER_TIMEOUT_MS)) peerGone(n);
+    }
+    if (helloNode != 0 && timeReached(now, helloDue)) {
+        helloDue = now + RESQ_HELLO_MS;
+        if (comm_send(COMM_NODE_BROADCAST, RESQ_MSG_HELLO, &helloNode, 1) == COMM_OK) st.helloSent++;
+        else st.sendErrors++;
+    }
+}
+
+void CommRadio::enableHello(uint8_t node) {
+    helloNode = node;
+    helloDue = millis();                             // första gången vid nästa update()
 }
 
 void CommRadio::transmit(const AlarmPacket &pkt) {
@@ -72,7 +85,13 @@ void CommRadio::sendAlert(uint8_t sender)  { sendCommand(CMD_ALERT, sender); }
 void CommRadio::sendCancel(uint8_t sender) { sendCommand(CMD_CANCEL, sender); }
 
 void CommRadio::handleReceive(uint8_t srcId, uint8_t msgType, const uint8_t *data, uint8_t len) {
-    (void)srcId;                                     // avsändaren står i det signerade paketet
+    if (msgType == RESQ_MSG_HELLO && len == 1) {     // "jag lever": avsändaren enligt K (MAC-tabellen)
+        st.helloRx++;
+        uint8_t node = resq_node_for_comm_id(srcId);
+        if (node != 0 && node != helloNode) peerHeard(node, millis());
+        return;
+    }
+    // Larmpaket: avsändaren står i det signerade paketet, inte i K:s srcId
     if (msgType != RESQ_MSG_ALARM) { st.otherType++; return; }
     if (data == nullptr || len != ALARM_PACKET_LEN) { st.badLength++; return; }
     RadioMsg m;
@@ -91,9 +110,43 @@ bool CommRadio::poll(RadioMsg &out) {
     return true;
 }
 
+void CommRadio::pushPeer(uint8_t node, bool alive) {
+    int next = (peerHead + 1) % PEER_EVENTS;
+    if (next == peerTail) peerTail = (peerTail + 1) % PEER_EVENTS;   // full: släng den äldsta
+    peerEv[peerHead] = PeerEvent{node, alive};
+    peerHead = next;
+}
+
+void CommRadio::peerHeard(uint8_t node, uint32_t now) {
+    peerSeen[node] = now;
+    if (!peerAlive[node]) {
+        peerAlive[node] = true;
+        pushPeer(node, true);
+    }
+}
+
+void CommRadio::peerGone(uint8_t node) {
+    if (!peerAlive[node]) return;                    // bara noder som har hörts kan tappas
+    peerAlive[node] = false;
+    st.peerLost++;
+    pushPeer(node, false);
+}
+
+bool CommRadio::pollPeer(PeerEvent &out) {
+    if (peerTail == peerHead) return false;
+    out = peerEv[peerTail];
+    peerTail = (peerTail + 1) % PEER_EVENTS;
+    return true;
+}
+
 void CommRadio::handleStatus(uint8_t commId, bool alive) {
     if (alive) st.linkUp++;
     else st.linkDown++;
+    uint8_t node = resq_node_for_comm_id(commId);
+    if (node != 0 && node != helloNode) {
+        if (alive) peerHeard(node, millis());
+        else peerGone(node);
+    }
     // EVT LINK <K-ID> up|down. Det är K-ID (adressen i K:s nät), inte nodnumret: K:s kort 1-4 skulle
     // annars krocka med våra noder 1-4. Vår nod = K-ID - 4 (comm_ids.h).
     Serial.print("EVT LINK ");

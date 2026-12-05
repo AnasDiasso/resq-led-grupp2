@@ -7,14 +7,15 @@
 #include "topology.h"
 
 int main(int argc, char **argv) {
-    uint32_t mask = 0;
+    uint32_t mask = 0, lost = 0;              // b<id> = tappad nod (vägen går inte där), t.ex. 9 b10
     for (int i = 1; i < argc; i++) {
-        int k = topoIndexOfId((uint8_t)atoi(argv[i]));
+        bool isLost = argv[i][0] == 'b';
+        int k = topoIndexOfId((uint8_t)atoi(argv[i] + (isLost ? 1 : 0)));
         if (k < 0) { fprintf(stderr, "okänt id %s\n", argv[i]); return 2; }
-        mask |= 1UL << k;
+        (isLost ? lost : mask) |= 1UL << k;
     }
     for (int k = 0; k < TOPO_N; k++) {
-        LedSignal s = mask ? lampFor((uint8_t)k, computeRoute((uint8_t)k, mask)) : LedSignal::OFF;
+        LedSignal s = mask ? lampFor((uint8_t)k, computeRoute((uint8_t)k, mask, lost)) : LedSignal::OFF;
         const char *name = s == LedSignal::CROSS ? "X" : s == LedSignal::GREEN ? "GREEN" : s == LedSignal::YELLOW ? "YELLOW" : "OFF";
         printf("%d %s\n", TOPO_ID[k], name);
     }

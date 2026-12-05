@@ -144,7 +144,11 @@ class BridgeBoard(Board):
 
       till bryggan    TX <28 hex>           larmpaket som simulatorn har signerat för en virtuell nod
       från bryggan    RX <K-ID> <28 hex>    larmpaket från radionätet (bryggan kontrollerar inte HMAC)
-                      LINK <K-ID> up|down, TXOK, ERR <orsak>, BRIDGE READY <K-ID>
+                      LINK <K-ID> up|down, HELLO <K-ID>, TXOK, ERR <orsak>, BRIDGE READY <K-ID>
+
+    HELLO kommer från varje nod varannan sekund (RESQ_MSG_HELLO). En nod som hörts de senaste HELLO_TIMEOUT_S
+    sekunderna visas som uppkopplad (grön ring), annars som tappad (grå ring). K:s LINK räcker inte, eftersom
+    K:s statuscallback inte säger till när en nod hörs första gången.
 
     Hubben skickar samma textkommandon som till sladdkopplade kort (a<nod>, d<nod>, c). Bryggan gör om dem
     till signerade paket. Bara larm som simulatorn själv har startat skickas ut, så ett larm som kom från
@@ -155,6 +159,7 @@ class BridgeBoard(Board):
     CANCEL_RESEND_S = 2.0  # som CANCEL_RESEND_MS i noden
     BRIDGE_ID = 32
     COMM_ID_OFFSET = 4  # K-ID = nod + 4 (src/comm_ids.h)
+    HELLO_TIMEOUT_S = 7.0  # tre missade HELLO (varannan sekund) = tappad, som K:s keep-alive
 
     def __init__(self, hub, port, key, opener=None):
         super().__init__(hub, f"brygga {port}")
@@ -168,6 +173,9 @@ class BridgeBoard(Board):
         self.announced = {}  # nod -> senaste ALERT (bara larm som simulatorn startat)
         self.cancel_again = {}  # nod -> när avstängningen skickas en gång till
         self.radio_nodes = set()  # riktiga kort som har hörts på radion (nod = K-ID - 4)
+        self.seen = {}  # nod -> time.monotonic() för senaste HELLO (eller LINK up)
+        self.lost = set()  # noder som har hörts men inte längre hörs
+        self.up_before = frozenset()  # uppkopplade vid förra tick(), för att märka ändringar
         self.stats = {"tx": 0, "rx": 0, "bad": 0, "dup": 0, "echo": 0, "err": 0}
 
     # --- till bryggan ---
@@ -230,6 +238,7 @@ class BridgeBoard(Board):
                     del self.cancel_again[nid]
                     if nid not in self.announced:
                         self.send(alarmcodec.CMD_CANCEL, nid)
+        self._check_links(now)
 
     def announce_all(self):
         """Efter (om)start av bryggan: skicka alla virtuella larm som pågår."""
@@ -252,8 +261,20 @@ class BridgeBoard(Board):
             kid = parts[1]
             who = f"K-ID {kid}"
             if kid.isdigit() and self.COMM_ID_OFFSET < int(kid) < self.BRIDGE_ID:
-                who += f" (nod {int(kid) - self.COMM_ID_OFFSET})"
+                nid = int(kid) - self.COMM_ID_OFFSET
+                who += f" (nod {nid})"
+                if nid in self.hub.topo.nodes:
+                    with self.hub.cond:
+                        if parts[2] == "up":
+                            self.seen[nid] = time.monotonic()
+                        else:
+                            self.seen.pop(nid, None)
+                            self.lost.add(nid)
+                            self.up_before = self.up_before - {nid}  # nästa HELLO ger grönt igen
+                    self.hub.changed()
             self.hub.log(f"Radio: {who} {'hörs' if parts[2] == 'up' else 'tappad'}", "info" if parts[2] == "up" else "varning")
+        elif parts[0] == "HELLO" and len(parts) == 2 and parts[1].isdigit():
+            self._on_hello(int(parts[1]))
         elif parts[0] == "BRIDGE" and len(parts) >= 2 and parts[1] == "READY":
             self.connected = True
             self.hub.log(f"Bryggnoden på {self.port} är redo ({line})", "info")
@@ -264,6 +285,40 @@ class BridgeBoard(Board):
             self.hub.log(f"Bryggan: {line}", "fel")
         elif parts[0].startswith("VARNING"):
             self.hub.log(f"Bryggan: {line}", "varning")
+
+    def _on_hello(self, kid, now=None):
+        nid = kid - self.COMM_ID_OFFSET
+        if nid not in self.hub.topo.nodes:
+            return
+        now = time.monotonic() if now is None else now
+        with self.hub.cond:
+            self.seen[nid] = now
+        self._check_links(now)
+
+    def radio_status(self, now=None):
+        """nod -> True (uppkopplad) / False (har hörts men tappats). Noder som aldrig hörts finns inte med."""
+        now = time.monotonic() if now is None else now
+        st = {nid: False for nid in self.lost}
+        for nid, t in self.seen.items():
+            st[nid] = now - t < self.HELLO_TIMEOUT_S
+        return st
+
+    def _check_links(self, now):
+        """Loggar och ritar om när en nod blir uppkopplad eller tappas."""
+        with self.hub.cond:
+            st = self.radio_status(now)
+            up = frozenset(n for n, ok in st.items() if ok)
+            if up == self.up_before:
+                return
+            for nid in sorted(up - self.up_before):
+                self.lost.discard(nid)
+                self.hub.log(f"Radio: {self.hub.node_name(nid)} är uppkopplad (K-ID {nid + self.COMM_ID_OFFSET})", "info")
+            for nid in sorted(self.up_before - up):
+                self.lost.add(nid)
+                self.seen.pop(nid, None)
+                self.hub.log(f"Radio: {self.hub.node_name(nid)} hörs inte längre (K-ID {nid + self.COMM_ID_OFFSET})", "varning")
+            self.up_before = up
+        self.hub.changed()
 
     def _on_rx(self, src, hexdata):
         try:
@@ -298,6 +353,10 @@ class BridgeBoard(Board):
                     import serial
 
                     self.ser = serial.Serial(self.port, BAUD, timeout=0.3)
+                with self.hub.cond:  # kortet startar om när porten öppnas: börja om från början
+                    self.seen.clear()
+                    self.lost.clear()
+                    self.up_before = frozenset()
                 self.hub.log(f"Ansluten till bryggnoden på {self.port}", "info")
                 self.hub.changed()
                 if self.opener is None:
@@ -320,6 +379,10 @@ class BridgeBoard(Board):
                     self.hub.log(f"Tappade kontakten med bryggnoden på {self.port}: {e}", "fel")
                 self.connected = False
                 self.ser = None
+                with self.hub.cond:
+                    self.seen.clear()
+                    self.lost.clear()
+                    self.up_before = frozenset()
                 self.hub.changed()
                 if self.opener is not None:
                     return
@@ -576,10 +639,18 @@ class Hub:
     def snapshot(self):
         with self.cond:
             now = time.monotonic()
-            # simuleringen: borttagna noder går inte att passera (som vid fara, men de larmar inte)
-            res = routing.compute(self.topo, set(self.alarms), self.removed)
-            # korten vet inget om borttagna noder, så deras förväntade lampor räknas utan dem
-            res_boards = routing.compute(self.topo, set(self.alarms))
+            radio = {}  # nod -> True (hörs) / False (tappad) på radion, från anslutna bryggor ("hörs" vinner)
+            for b in self.boards:
+                if getattr(b, "is_bridge", False) and b.connected:
+                    for nid, up in b.radio_status(now).items():
+                        radio[nid] = radio.get(nid, False) or up
+            # tappade kort (hördes förut, hörs inte längre): osäker väg. Korten gör likadant (PEER_LOST i
+            # NodeController), så de går inte heller dit.
+            lost = {nid for nid, up in radio.items() if up is False}
+            # simuleringen: borttagna och tappade noder går inte att passera (som vid fara, men de larmar inte)
+            res = routing.compute(self.topo, set(self.alarms), self.removed | lost)
+            # korten vet inget om borttagna noder, men de vet vilka som tappats på radion
+            res_boards = routing.compute(self.topo, set(self.alarms), lost)
             nodes = []
             for i in self.topo.order:
                 n = self.topo.nodes[i]
@@ -594,7 +665,7 @@ class Hub:
                     and now - board.signal_since > 0
                 ):
                     match = board.signal == expected
-                gone = i in self.removed
+                gone = i in self.removed or i in lost
                 if gone:
                     r = {"mode": "OFF", "next": None, "dm": 0}
                 path = (
@@ -620,10 +691,12 @@ class Hub:
                         "next": r["next"],
                         "meters": meters,
                         "path": path,
-                        "removed": gone,
+                        "removed": i in self.removed,
+                        "lost": i in lost and i not in self.removed,  # tappad på radion: visas som borta
                         "real": board is not None,
                         "real_signal": board.signal if board is not None else None,
                         "match": match,
+                        "radio": radio.get(i),  # True = kortet hörs på radion, False = tappat, None = aldrig hört
                         "view": None if gone else lampview.view(self.topo, res, i),
                         "pair": lampview.partner(self.topo, i) is not None,
                     }
@@ -647,6 +720,7 @@ class Hub:
                         "signal": b.signal,
                         "bridge": getattr(b, "is_bridge", False),
                         "radio_nodes": sorted(getattr(b, "radio_nodes", ())),
+                        "linked": sorted(n for n, up in b.radio_status(now).items() if up) if getattr(b, "is_bridge", False) else [],
                     }
                     for b in self.boards
                 ],

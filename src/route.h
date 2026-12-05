@@ -13,8 +13,10 @@ struct RouteResult {
     uint32_t    totalDm;    // total väg ut i decimeter
 };
 
-// blockedMask: bit k satt = nod med index k larmar. selfIdx: den här nodens index.
-RouteResult computeRoute(uint8_t selfIdx, uint32_t blockedMask);
+// alarmMask: bit k satt = nod med index k larmar. selfIdx: den här nodens index.
+// lostMask: bit k satt = nod k har tappats på radion (hördes förut, hörs inte längre). Vägen går inte genom
+// den, men den larmar inte och stänger ingen zon (som en borttagen nod i simulatorn). Den egna biten ignoreras.
+RouteResult computeRoute(uint8_t selfIdx, uint32_t alarmMask, uint32_t lostMask = 0);
 
 // Hjälpfunktioner
 int  topoIndexOfId(uint8_t nodeId);    // -1 om ID saknas i topologin

@@ -393,6 +393,80 @@ static void test_bridge_proto() {
     end_case("HT-COM-15", "bryggans radprotokoll: TX tolkas, RX formateras, felaktiga rader avvisas");
 }
 
+static void test_hello() {
+    begin_case();
+    CommRadio r;
+    fresh(r, resq_comm_id_for_node(10));
+    g_commLoopback = false;
+    for (int i = 0; i < 100; i++) { g_ms += 10; r.update(); }   // 1 s
+    CHECK(g_commSent.empty(), "utan enableHello ska inget skickas, gav %zu", g_commSent.size());
+    r.enableHello(10);
+    r.update();
+    CHECK(g_commSent.size() == 1, "enableHello ska ge en HELLO direkt, gav %zu", g_commSent.size());
+    CHECK(!g_commSent.empty() && g_commSent[0].dest == COMM_NODE_BROADCAST && g_commSent[0].type == RESQ_MSG_HELLO
+          && g_commSent[0].data.size() == 1 && g_commSent[0].data[0] == 10, "HELLO: broadcast, typ RESQ_MSG_HELLO, 1 byte = nod 10");
+    for (int i = 0; i < 1000; i++) { g_ms += 10; r.update(); }  // 10 s
+    CHECK(g_commSent.size() == 6, "en HELLO var 2:a sekund: 1 + 5 på 10 s, gav %zu", g_commSent.size());
+    CHECK(r.stats().helloSent == 6, "helloSent=%u", r.stats().helloSent);
+    fake_comm_inject(5, RESQ_MSG_HELLO, g_commSent[0].data.data(), 1);
+    r.update();
+    CHECK(drain(r) == 0 && r.stats().helloRx == 1 && r.stats().otherType == 0, "HELLO från en annan nod ska inte bli ett larm");
+    char line[BRIDGE_LINE_MAX];
+    CHECK(bridge_format_hello(14, line, sizeof line) && std::string(line) == "HELLO 14", "bryggans rad: %s", line);
+    CHECK(!bridge_format_hello(14, line, 6), "för liten buffert ska ge false");
+    end_case("HT-COM-29", "enableHello: HELLO (1 byte, nodnumret) som broadcast varannan sekund, bryggan skriver HELLO <K-ID>");
+}
+
+static void test_peers() {
+    begin_case();
+    CommRadio r;
+    fresh(r, resq_comm_id_for_node(7));
+    r.enableHello(7);
+    g_commLoopback = true;                                      // egen HELLO kommer tillbaka: ska ignoreras
+    std::vector<IRadio::PeerEvent> ev;
+    auto pump = [&](uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 10) {
+            g_ms += 10;
+            r.update();
+            IRadio::PeerEvent e;
+            while (r.pollPeer(e)) ev.push_back(e);
+        }
+    };
+    const uint8_t n10 = 10, n8 = 8;
+    pump(3000);
+    CHECK(ev.empty(), "egen HELLO ska inte ge någon händelse, gav %zu", ev.size());
+    g_commLoopback = false;
+    for (int i = 0; i < 3; i++) {                               // nod 10 hörs i 6 s
+        fake_comm_inject(resq_comm_id_for_node(10), RESQ_MSG_HELLO, &n10, 1);
+        pump(2000);
+    }
+    CHECK(ev.size() == 1 && ev[0].node == 10 && ev[0].alive, "första HELLO från nod 10 ska ge en händelse (hörs)");
+    pump(4000);                                                 // 6 s sedan sista HELLO
+    CHECK(ev.size() == 1, "under 7 s tystnad ska inget hända");
+    pump(1500);
+    CHECK(ev.size() == 2 && ev[1].node == 10 && !ev[1].alive, "efter 7 s tystnad ska nod 10 vara tappad");
+    pump(20000);
+    CHECK(ev.size() == 2, "en tappad nod ska bara rapporteras en gång");
+    fake_comm_inject(resq_comm_id_for_node(10), RESQ_MSG_HELLO, &n10, 1);
+    pump(100);
+    CHECK(ev.size() == 3 && ev[2].alive, "nod 10 hörs igen");
+    fake_comm_status(resq_comm_id_for_node(10), false);         // K:s keep-alive: borta
+    pump(100);
+    CHECK(ev.size() == 4 && !ev[3].alive, "K:s LINK down ska ge tappad direkt");
+    fake_comm_status(resq_comm_id_for_node(8), false);          // nod 8 har aldrig hörts
+    fake_comm_status(3, false);                                 // K:s kort
+    pump(100);
+    CHECK(ev.size() == 4, "en nod som aldrig hörts, och K:s kort, ska inte bli tappade");
+    fake_comm_status(resq_comm_id_for_node(8), true);           // K:s LINK up räknas också som hörd
+    pump(100);
+    CHECK(ev.size() == 5 && ev[4].node == 8 && ev[4].alive, "K:s LINK up ska ge hörs");
+    fake_comm_inject(resq_comm_id_for_node(8), RESQ_MSG_HELLO, &n8, 2);   // fel längd
+    pump(100);
+    CHECK(r.stats().otherType == 1, "HELLO med fel längd ska räknas som annan typ");
+    CHECK(r.stats().peerLost == 2, "peerLost=%u", r.stats().peerLost);
+    end_case("HT-COM-30", "tappade noder: hörs (HELLO/LINK up), tappad efter 7 s tystnad eller LINK down, bara en gång, egen nod och K:s kort ignoreras");
+}
+
 int main() {
     test_ids();
     test_mac_table();
@@ -409,6 +483,8 @@ int main() {
     test_same_as_wired();
     test_button_sends();
     test_bridge_proto();
+    test_hello();
+    test_peers();
     printf("RESULT comm_test %s %d testfall (%d fel), %d kontroller, %d fel\n", fails ? "FAIL" : "PASS", casesRun, casesFailed, checks, fails);
     return fails ? 1 : 0;
 }

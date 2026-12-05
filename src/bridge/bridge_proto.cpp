@@ -40,6 +40,12 @@ bool bridge_format_rx(uint8_t srcId, const uint8_t *data, size_t len, char *out,
     return true;
 }
 
+bool bridge_format_hello(uint8_t srcId, char *out, size_t cap) {
+    if (out == nullptr) return false;
+    int w = snprintf(out, cap, "HELLO %u", (unsigned)srcId);
+    return w > 0 && (size_t)w < cap;
+}
+
 bool BridgeLineBuffer::push(char c) {
     if (ready) {                         // föregående rad är läst: börja om
         n = 0;

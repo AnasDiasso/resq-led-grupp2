@@ -28,8 +28,12 @@ static int sendOnce(const uint8_t *pkt) {
 
 // K:s callbacks körs från comm_update() i loop(), så Serial används aldrig från två trådar samtidigt.
 static void onRx(uint8_t src, uint8_t type, const uint8_t *data, uint8_t len) {
-    if (type != RESQ_MSG_ALARM || len != BRIDGE_PKT_LEN) return;   // bara våra larmpaket
     char line[BRIDGE_LINE_MAX];
+    if (type == RESQ_MSG_HELLO) {                                   // "jag lever": visas som uppkopplad
+        if (bridge_format_hello(src, line, sizeof line)) Serial.println(line);
+        return;
+    }
+    if (type != RESQ_MSG_ALARM || len != BRIDGE_PKT_LEN) return;   // bara våra larmpaket
     if (bridge_format_rx(src, data, len, line, sizeof line)) Serial.println(line);
 }
 

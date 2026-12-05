@@ -10,7 +10,7 @@ int topoIndexOfId(uint8_t nodeId) {
     return -1;
 }
 
-RouteResult computeRoute(uint8_t selfIdx, uint32_t alarmMask) {
+RouteResult computeRoute(uint8_t selfIdx, uint32_t alarmMask, uint32_t lostMask) {
     RouteResult r;
     r.hasRoute = false;
     r.isBlocked = false;
@@ -42,7 +42,8 @@ RouteResult computeRoute(uint8_t selfIdx, uint32_t alarmMask) {
     for (int k = 0; k < TOPO_N; k++) {
         if ((blockedMask >> k) & 1UL) zoneBlocked |= TOPO_ZONE_MASK[k];
     }
-    blockedMask = zoneBlocked;      // härifrån betyder "blockerad" = stängd (larm eller stängd zon)
+    blockedMask = zoneBlocked;      // härifrån betyder "blockerad" = stängd (larm, stängd zon eller tappad nod)
+    blockedMask |= lostMask & ~(1UL << selfIdx);   // tappade noder: osäker väg, men de stänger ingen zon
 
     // Dijkstra från "utanför byggnaden". dist[v] = kortaste väg från v till utsidan.
     // Utgångsnoder startar med sin utgångssträcka. Kanterna är riktade (från -> till),

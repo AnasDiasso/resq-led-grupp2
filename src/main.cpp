@@ -24,6 +24,7 @@ void setup() {
     int rc = comm_init(commId);     // startar Wi-Fi (station, kanal 1) och ESP-NOW
     if (rc == COMM_OK) {
         radio.begin(GROUP_KEY);
+        radio.enableHello(NODE_ID);  // "jag lever" varannan sekund: grön ring i simuleringen via bryggan
         node.setRadio(&radio);
         Serial.print("K:s comm 0.7.0 klar. Nod ");
         Serial.print((int)NODE_ID);

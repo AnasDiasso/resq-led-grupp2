@@ -6,6 +6,7 @@
 //   brygga -> dator   RX <src_id> <28 hex> ett larmpaket från K:s nät. src_id = avsändarens K-ID.
 //                     TXOK / ERR <orsak>   svar på en TX-rad
 //                     LINK <K-ID> up|down  K:s keep-alive: en nod kom tillbaka eller tappades
+//                     HELLO <K-ID>         en nod skickade "jag lever" (RESQ_MSG_HELLO, varannan sekund)
 //                     BRIDGE READY <K-ID>  efter uppstart (och som svar på raden "h")
 //
 // Bryggan kontrollerar inte HMAC. Det gör simulatorn. Den här filen är ren C++ utan Arduino, så att
@@ -22,6 +23,9 @@ const char *bridge_parse_tx(const char *line, uint8_t out[BRIDGE_PKT_LEN]);
 
 // Skriver "RX <src> <28 HEX>" (utan radslut). Returnerar false om len != 14 eller bufferten är för liten.
 bool bridge_format_rx(uint8_t srcId, const uint8_t *data, size_t len, char *out, size_t cap);
+
+// Skriver "HELLO <src>" (utan radslut). Returnerar false om bufferten är för liten.
+bool bridge_format_hello(uint8_t srcId, char *out, size_t cap);
 
 // Samlar tecken till rader. push() returnerar true när en hel rad finns i line().
 class BridgeLineBuffer {

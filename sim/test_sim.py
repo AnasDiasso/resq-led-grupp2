@@ -53,9 +53,9 @@ topo = routing.Topology(os.path.join(ROOT, "topology.json"))
 ids = topo.order
 
 
-def cpp(alarms):
+def cpp(alarms, lost=()):
     out = subprocess.run(
-        ["/tmp/sim_routing_cmp"] + [str(a) for a in sorted(alarms)],
+        ["/tmp/sim_routing_cmp"] + [str(a) for a in sorted(alarms)] + [f"b{b}" for b in sorted(lost)],
         capture_output=True,
         text=True,
         check=True,
@@ -68,9 +68,11 @@ def cpp(alarms):
     return rows
 
 
-def same(alarms):
-    c, p = cpp(alarms), routing.compute(topo, alarms)
+def same(alarms, lost=()):
+    c, p = cpp(alarms, lost), routing.compute(topo, alarms, set(lost))
     for i in ids:
+        if i in lost:  # en tappad nod räknar inte bort sig själv (den visas som borta i simuleringen)
+            continue
         mode, nxt, dm = c[i]
         r = p[i]
         want_mode = {"NONE": "INGEN"}.get(r["mode"], r["mode"])
@@ -96,6 +98,21 @@ for _ in range(300):
 print(
     f"OK: routing.py == C++ i {n} larmscenarier (nästa nod, pil och längd för alla noder)"
 )
+
+# ---------------------------------------------------------------- 1a. tappade noder (PEER_LOST): samma vägval
+n_lost = 0
+for a in ids:
+    for b in ids:
+        if b != a:
+            same({a}, {b})
+            n_lost += 1
+random.seed(5)
+for _ in range(300):
+    pick = random.sample(ids, random.randint(2, 7))
+    k = random.randint(1, len(pick) - 1)
+    same(set(pick[:k]), set(pick[k:]))
+    n_lost += 1
+print(f"OK: routing.py == C++ med tappade noder i {n_lost} scenarier (vägen går aldrig genom en tappad nod)")
 
 # ---------------------------------------------------------------- 1b. hall, dörrar och rum
 # Hallen (7, 10, 12) leder till trapphusen. Dörrar (8, 9, 11, 13) och rum (14-18) är inte genomfart.
