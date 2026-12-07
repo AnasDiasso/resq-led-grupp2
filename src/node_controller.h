@@ -5,6 +5,7 @@
 #include "topology.h"
 #include "mmwave_presence.h"
 #include "node_messaging.h"
+#include "people_counter.h"
 
 enum class NodeMode {
     STARTUP,
@@ -90,6 +91,9 @@ private:
 
     // Statusmeddelanden till andra noder och servern (tomt/upptaget, aktiv/fel, personantal)
     NodeMessaging messaging;
+
+    // Personräknare (två laserstrålar). Antalet skickas som PASSAGE_STATUS.
+    PeopleCounter peopleCounter;
 
     void setAlarm(int idx, bool on, uint32_t now);
     void updateState();                 // räknar fram tillståndet ur fel, larm och uppstart
