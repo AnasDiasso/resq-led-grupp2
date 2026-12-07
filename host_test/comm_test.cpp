@@ -12,6 +12,7 @@
 #include "comm_resq/comm_nodes_resq.h"
 #include "radio_comm.h"
 #include "node_controller.h"
+#include "node_messaging.h"
 #include "topology.h"
 #include "bridge/bridge_proto.h"
 
@@ -337,6 +338,12 @@ static void test_same_as_wired() {
     end_case("HT-COM-13", "larm via CommRadio ger samma larmmängd och lampa som larm via Serial (sladd)");
 }
 
+static std::vector<FakeCommMsg> alarmsSent() {   // bara larmpaketen: noden skickar också statusmeddelanden
+    std::vector<FakeCommMsg> out;
+    for (const FakeCommMsg &m : g_commSent) if (m.type == RESQ_MSG_ALARM) out.push_back(m);
+    return out;
+}
+
 static void test_button_sends() {
     begin_case();
     CommRadio r;
@@ -349,14 +356,15 @@ static void test_button_sends() {
     g_commLoopback = false;
     n.onButtonPressed();
     for (int i = 0; i < 10; i++) { g_ms += 10; r.update(); n.update(); }
-    CHECK(g_commSent.size() == 3, "knapptryck ska ge tre kopior, gav %zu", g_commSent.size());
+    std::vector<FakeCommMsg> sent = alarmsSent();
+    CHECK(sent.size() == 3, "knapptryck ska ge tre kopior, gav %zu", sent.size());
     AlarmCodec dec(KEY);
     RadioMsg m;
-    CHECK(!g_commSent.empty() && dec.decode(g_commSent[0].data.data(), (int)g_commSent[0].data.size(), m) && m.command == CMD_ALERT && m.sender == 5,
+    CHECK(!sent.empty() && dec.decode(sent[0].data.data(), (int)sent[0].data.size(), m) && m.command == CMD_ALERT && m.sender == 5,
           "knapptryck ska skicka ALERT från nod 5");
-    size_t before = g_commSent.size();
+    size_t before = sent.size();
     for (int i = 0; i < 1100; i++) { g_ms += 10; r.update(); n.update(); }   // 11 s
-    CHECK(g_commSent.size() == before + 3, "REANNOUNCE efter 10 s ska ge tre nya kopior, gav %zu", g_commSent.size() - before);
+    CHECK(alarmsSent().size() == before + 3, "REANNOUNCE efter 10 s ska ge tre nya kopior, gav %zu", alarmsSent().size() - before);
     end_case("HT-COM-14", "knappen skickar ALERT via comm_send (broadcast, typ RESQ_MSG_ALARM) och upprepar var 10:e sekund");
 }
 
@@ -467,6 +475,83 @@ static void test_peers() {
     end_case("HT-COM-30", "tappade noder: hörs (HELLO/LINK up), tappad efter 7 s tystnad eller LINK down, bara en gång, egen nod och K:s kort ignoreras");
 }
 
+// Statusmeddelanden (node_messaging.*): broadcast + server, vid ändring och var 30:e sekund, nytt försök
+// efter 1 s om comm_send svarar fel. Mottagna lagras per nod, K:s kort och bryggan ignoreras.
+static bool lastTwo(uint8_t type, std::vector<uint8_t> data) {
+    size_t n = g_commSent.size();
+    if (n < 2) return false;
+    const FakeCommMsg &a = g_commSent[n - 2], &b = g_commSent[n - 1];
+    return a.type == type && b.type == type && a.data == data && b.data == data
+        && a.dest == COMM_NODE_BROADCAST && b.dest == COMM_NODE_SERVER;
+}
+
+static void test_status_messages() {
+    begin_case();
+    CommRadio r;
+    fresh(r, resq_comm_id_for_node(5));
+    g_commLoopback = false;
+    r.setStatusRxCallback(NodeMessaging::onMessageReceived);
+    NodeMessaging msg;
+    msg.setRadio(&r);
+
+    // Som loop(): anropa igen efter 25 ms, så att broadcast och server hinner gå med SEND_GAP_MS emellan.
+    auto node  = [&](bool e)          { msg.updateNodeStatus(e, g_ms);  g_ms += 25; msg.updateNodeStatus(e, g_ms); };
+    auto empty = [&](bool rdy, bool p) { msg.updateEmptyStatus(rdy, p, g_ms); g_ms += 25; msg.updateEmptyStatus(rdy, p, g_ms); };
+    auto pass  = [&](int32_t n)        { msg.updatePassageStatus(n, g_ms); g_ms += 25; msg.updatePassageStatus(n, g_ms); };
+
+    msg.updateNodeStatus(false, g_ms);
+    CHECK(g_commSent.size() == 1, "bara en sändning i samma millisekund, gav %zu", g_commSent.size());
+    g_ms += NodeMessaging::SEND_GAP_MS - 1; msg.updateNodeStatus(false, g_ms);
+    CHECK(g_commSent.size() == 1, "nästa sändning först efter %u ms", (unsigned)NodeMessaging::SEND_GAP_MS);
+    g_ms += 1; msg.updateNodeStatus(false, g_ms);
+    CHECK(g_commSent.size() == 2 && lastTwo(RESQ_MSG_NODE_STATUS, {1}), "NODE_STATUS aktiv: broadcast + server, gav %zu", g_commSent.size());
+    g_ms += 100; node(false);
+    CHECK(g_commSent.size() == 2, "utan ändring ska inget skickas, gav %zu", g_commSent.size());
+    g_ms += 100; node(true);
+    CHECK(g_commSent.size() == 4 && lastTwo(RESQ_MSG_NODE_STATUS, {0}), "ändring till fel ska skickas direkt");
+    g_ms += 29000; node(true);
+    CHECK(g_commSent.size() == 4, "före 30 s ska inget skickas");
+    g_ms += 1000; node(true);
+    CHECK(g_commSent.size() == 6 && lastTwo(RESQ_MSG_NODE_STATUS, {0}), "efter 30 s ska samma status skickas igen");
+
+    g_ms += 25; empty(false, true);
+    CHECK(g_commSent.size() == 8 && lastTwo(RESQ_MSG_EMPTY_STATUS, {0}), "EMPTY_STATUS: sensorn inte redo = 0");
+    g_commSendResult = COMM_ERR_QUEUE_FULL;
+    g_ms += 100; empty(true, true);
+    CHECK(g_commSent.size() == 8 && r.stats().sendErrors == 2, "misslyckad sändning räknas som fel, fel %u", (unsigned)r.stats().sendErrors);
+    g_commSendResult = COMM_OK;
+    g_ms += 500; empty(true, true);
+    CHECK(g_commSent.size() == 8, "nytt försök först efter 1 s");
+    g_ms += 500; empty(true, true);
+    CHECK(g_commSent.size() == 10 && lastTwo(RESQ_MSG_EMPTY_STATUS, {2}), "ändringen ska inte tappas när sändningen misslyckas");
+
+    g_ms += 25; pass(300);
+    CHECK(g_commSent.size() == 12 && lastTwo(RESQ_MSG_PASSAGE_STATUS, {0x2C, 0x01}), "PASSAGE_STATUS 300 = 2C 01");
+    g_ms += 100; pass(-4);
+    CHECK(lastTwo(RESQ_MSG_PASSAGE_STATUS, {0, 0}), "negativt antal skickas som 0");
+
+    uint8_t err = 0, occ = 2, bad = 7, cnt[2] = {0x10, 0x00};
+    fake_comm_inject(resq_comm_id_for_node(9), RESQ_MSG_NODE_STATUS, &err, 1);
+    fake_comm_inject(resq_comm_id_for_node(9), RESQ_MSG_EMPTY_STATUS, &occ, 1);
+    fake_comm_inject(resq_comm_id_for_node(9), RESQ_MSG_PASSAGE_STATUS, cnt, 2);
+    fake_comm_inject(resq_comm_id_for_node(11), RESQ_MSG_EMPTY_STATUS, &bad, 1);   // ogiltigt värde
+    fake_comm_inject(resq_comm_id_for_node(12), RESQ_MSG_PASSAGE_STATUS, cnt, 1);  // fel längd
+    fake_comm_inject(3, RESQ_MSG_NODE_STATUS, &err, 1);                            // K:s kort
+    fake_comm_inject(RESQ_COMM_BRIDGE_ID, RESQ_MSG_NODE_STATUS, &err, 1);          // bryggan
+    r.update();
+    const NodeMessaging::RemoteNodeStatus *n9 = NodeMessaging::remote(9);
+    CHECK(n9 && n9->hasNodeStatus && n9->nodeStatus == 0, "nod 9: NODE_STATUS fel");
+    CHECK(n9 && n9->hasEmptyStatus && n9->emptyStatus == 2, "nod 9: EMPTY_STATUS upptaget");
+    CHECK(n9 && n9->hasPassageStatus && n9->passageCount == 16, "nod 9: PASSAGE_STATUS 16");
+    CHECK(!NodeMessaging::remote(11)->hasEmptyStatus, "ogiltigt värde ska ignoreras");
+    CHECK(!NodeMessaging::remote(12)->hasPassageStatus, "fel längd ska ignoreras");
+    CHECK(NodeMessaging::remote(0) == nullptr && NodeMessaging::remote(RESQ_MAX_NODE + 1) == nullptr, "nodnummer utanför tabellen");
+    CHECK(r.stats().statusRx == 7, "7 statusmeddelanden ska skickas vidare, gav %u", (unsigned)r.stats().statusRx);
+    RadioMsg m;
+    CHECK(!r.poll(m) && r.stats().otherType == 0, "statusmeddelanden ska inte bli larm eller räknas som annan typ");
+    end_case("HT-COM-32", "statusmeddelanden: broadcast + server vid ändring och var 30:e sekund, 20 ms mellan sändningar, nytt försök efter fel, mottagning per nod");
+}
+
 int main() {
     test_ids();
     test_mac_table();
@@ -485,6 +570,7 @@ int main() {
     test_bridge_proto();
     test_hello();
     test_peers();
+    test_status_messages();
     printf("RESULT comm_test %s %d testfall (%d fel), %d kontroller, %d fel\n", fails ? "FAIL" : "PASS", casesRun, casesFailed, checks, fails);
     return fails ? 1 : 0;
 }

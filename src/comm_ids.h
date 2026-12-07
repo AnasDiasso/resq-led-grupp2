@@ -22,6 +22,12 @@
 #define RESQ_MSG_HELLO        17
 #define RESQ_HELLO_MS         2000
 
+// Statusmeddelanden (node_messaging.cpp). Skickas som broadcast till de andra noderna och till servern
+// (COMM_NODE_SERVER, via K:s gateway). Inte signerade: de styr inga larm eller lampor. ANMÄLS TILL GRUPP K (Ä-001).
+#define RESQ_MSG_EMPTY_STATUS    2   // 1 byte: 0 = okänt (sensorn inte redo), 1 = tomt, 2 = någon är där
+#define RESQ_MSG_NODE_STATUS     3   // 1 byte: 0 = fel (ERROR), 1 = aktiv
+#define RESQ_MSG_PASSAGE_STATUS  4   // 2 byte: antal personer, uint16 little-endian
+
 static inline uint8_t resq_comm_id_for_node(uint8_t node) {
     return (node >= 1 && node <= RESQ_MAX_NODE) ? (uint8_t)(node + RESQ_COMM_ID_OFFSET) : 0;
 }

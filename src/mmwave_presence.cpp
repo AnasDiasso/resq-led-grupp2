@@ -160,3 +160,8 @@ bool mmwave_present()
 {
   return lastSeen > 0 && millis() - lastSeen < HOLD_MS;
 }
+
+bool mmwave_ready()
+{
+  return warmup >= WARMUP_FRAMES && lastData != 0 && millis() - lastData <= 3000;
+}

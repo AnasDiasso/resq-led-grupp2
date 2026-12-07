@@ -15,4 +15,12 @@ public:
     // tappats. Bara noder som har hörts kan tappas. Radior utan den funktionen svarar alltid false.
     struct PeerEvent { uint8_t node; bool alive; };
     virtual bool pollPeer(PeerEvent &out) { (void)out; return false; }
+
+    // Statusmeddelande (node_messaging.*): msgType är RESQ_MSG_*_STATUS i comm_ids.h. toServer = false
+    // skickar broadcast till de andra noderna, true till servern. true = radion tog emot meddelandet.
+    // Radior utan den funktionen (ESP-NOW, datortesterna) svarar alltid false.
+    virtual bool sendStatus(uint8_t msgType, const uint8_t *data, uint8_t len, bool toServer) {
+        (void)msgType; (void)data; (void)len; (void)toServer;
+        return false;
+    }
 };

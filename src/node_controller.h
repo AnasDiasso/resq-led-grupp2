@@ -4,6 +4,8 @@
 #include "radio.h"
 #include "topology.h"
 #include "mmwave_presence.h"
+#include "node_messaging.h"
+#include "people_counter.h"
 
 enum class NodeMode {
     STARTUP,
@@ -22,7 +24,7 @@ enum class NodeFault : uint8_t {
 
 class NodeController {
 public:
-    void setRadio(IRadio *r) { radio = r; }     // utan radio fungerar noden lokalt (simulering via Serial)
+    void setRadio(IRadio *r) { radio = r; messaging.setRadio(r); }   // utan radio fungerar noden lokalt (simulering via Serial)
     void begin(uint8_t nodeId);
     void update();
     void setMode(NodeMode newMode);
@@ -86,6 +88,12 @@ private:
 
     // Närvarodetektering
     bool recentMotion = false;
+
+    // Statusmeddelanden till andra noder och servern (tomt/upptaget, aktiv/fel, personantal)
+    NodeMessaging messaging;
+
+    // Personräknare (två laserstrålar). Antalet skickas som PASSAGE_STATUS.
+    PeopleCounter peopleCounter;
 
     void setAlarm(int idx, bool on, uint32_t now);
     void updateState();                 // räknar fram tillståndet ur fel, larm och uppstart

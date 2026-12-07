@@ -2,16 +2,21 @@
 
 ## Ä-001: meddelandetyp för resQ:s larm
 
-Vi använder en meddelandetyp:
+Vi använder följande meddelandetyper:
 
 | Typ | Namn | Data | Mottagare |
 |---|---|---|---|
 | 16 | `RESQ_MSG_ALARM` | 14 byte: kommando (1 = larm, 2 = avstängning), nod, nonce (4 byte LE), HMAC-SHA256-tagg (8 byte) | `COMM_NODE_BROADCAST` |
 | 17 | `RESQ_MSG_HELLO` | 1 byte: nodnumret. Skickas varannan sekund från varje nod. | `COMM_NODE_BROADCAST` |
+| 2 | `RESQ_MSG_EMPTY_STATUS` | 1 byte: 0 = okänt (sensorn inte redo), 1 = tomt, 2 = någon är där (mmWave) | `COMM_NODE_BROADCAST` och `COMM_NODE_SERVER` |
+| 3 | `RESQ_MSG_NODE_STATUS` | 1 byte: 0 = fel, 1 = aktiv | `COMM_NODE_BROADCAST` och `COMM_NODE_SERVER` |
+| 4 | `RESQ_MSG_PASSAGE_STATUS` | 2 byte: antal personer, uint16 little-endian | `COMM_NODE_BROADCAST` och `COMM_NODE_SERVER` |
+
+Typ 2–4 skickas när statusen ändras och annars var 30:e sekund, från varje nod. De är inte signerade och styr inga larm eller lampor.
 
 Typ 17 behövs för att visa vilka kort som är uppkopplade. Er statuscallback anropas bara när en nod tappas eller kommer tillbaka, inte när den hörs första gången. **Fråga:** kan `comm_register_status_callback` även anropas med `true` första gången en nod hörs? Då kan vi ta bort typ 17.
 
-Datan är signerad av oss, och biblioteket behöver inte tolka den. Vi skickar inget till `COMM_NODE_SERVER` förrän serverformatet är bestämt (Ä-007).
+Larmpaketet (16) är signerat av oss. Biblioteket behöver inte tolka någon av datan. Typ 2–4 skickas även till `COMM_NODE_SERVER` i gatewayns JSON-format (Ä-007). **Fråga:** når `comm_send(COMM_NODE_SERVER, …)` gatewayn från våra ID 5–22, eller bara från era 1–3?
 
 ## Nytt ärende: MAC-adresser för resQ:s kort (API 0.3 lovar ID 1–32)
 

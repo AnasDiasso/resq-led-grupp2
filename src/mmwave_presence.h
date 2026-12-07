@@ -6,3 +6,4 @@
 void mmwave_setup();
 void mmwave_update();
 bool mmwave_present();
+bool mmwave_ready();     // inlärningen är klar och sensorn har svarat de senaste 3 s

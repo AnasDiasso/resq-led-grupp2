@@ -5,3 +5,4 @@
 void mmwave_setup() {}
 void mmwave_update() {}
 bool mmwave_present() { return false; }
+bool mmwave_ready() { return false; }

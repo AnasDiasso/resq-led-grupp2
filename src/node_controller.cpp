@@ -469,6 +469,15 @@ void NodeController::update() {
     mmwave_update();
     recentMotion = mmwave_present();
 
+    // Personräknaren: läs de två laserstrålarna (true = bruten). Stiften är inte bestämda än, så
+    // räknaren står på 0 tills raden nedan slås på med rätt stift.
+    //   peopleCounter.update(digitalRead(PIN_BEAM1) == LOW, digitalRead(PIN_BEAM2) == LOW, now);
+
+    // Status till andra noder och servern: skickas vid ändring och annars var 30:e sekund.
+    messaging.updateNodeStatus(currentMode == NodeMode::ERROR, now);
+    messaging.updateEmptyStatus(mmwave_ready(), recentMotion, now);
+    messaging.updatePassageStatus(peopleCounter.getCurrentOccupancy(), now);
+
     // Knappen (debounce)
     bool raw = digitalRead(PIN_BUTTON);
     if (raw != lastRaw) {

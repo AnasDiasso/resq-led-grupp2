@@ -84,6 +84,7 @@ int main(int argc, char **argv) {
         radio.update();
         node.update();
         for (; printed < g_commSent.size(); printed++) {
+            if (g_commSent[printed].type != RESQ_MSG_ALARM) continue;   // som bryggan: bara larmpaket
             std::string hex;
             char b[3];
             for (uint8_t x : g_commSent[printed].data) { snprintf(b, sizeof b, "%02X", x); hex += b; }
