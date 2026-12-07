@@ -1,11 +1,12 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include "secrets.h"            // NODE_ID, ESPNOW_CHANNEL, GROUP_KEY (skapas av scripts/load_env.py från .env)
-#include "comm_api.h"           // Grupp K:s kommunikationsbibliotek (comm/, libcomm.a 0.7.0)
+//#include "comm_api.h"           // Grupp K:s kommunikationsbibliotek (comm/, libcomm.a 0.7.0)
 #include "comm_ids.h"
 #include "comm_resq/comm_nodes_resq.h"
 #include "node_controller.h"
 #include "radio_comm.h"
+#include "node_messaging.h"
 
 static const uint32_t CPU_FREQ_MHZ = 80;   // lägsta frekvens där Wi-Fi/ESP-NOW fungerar, sparar ström
 
@@ -20,10 +21,11 @@ void setup() {
     Serial.begin(115200);
     delay(500);                     // bara vid start, innan K:s bibliotek körs
 
-    const uint8_t commId = resq_comm_id_for_node(NODE_ID);
+    uint8_t nodeId = resq_node_for_comm_id(src_id);
     int rc = comm_init(commId);     // startar Wi-Fi (station, kanal 1) och ESP-NOW
     if (rc == COMM_OK) {
         radio.begin(GROUP_KEY);
+        radio.setAppRxCallback(NodeMessaging::onMessageReceived);
         radio.enableHello(NODE_ID);  // "jag lever" varannan sekund: grön ring i simuleringen via bryggan
         node.setRadio(&radio);
         Serial.print("K:s comm 0.7.0 klar. Nod ");

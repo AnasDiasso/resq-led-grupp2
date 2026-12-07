@@ -46,6 +46,8 @@ void NodeController::begin(uint8_t nodeId) {
     ledGuidance.begin();
     ledGuidance.enableServo(hasServo(nodeId));  // bara hallnoderna 7, 10, 12. Övriga: ingen LEDC
     mmwave_setup();
+
+    messaging.beginReceiving();
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     Serial.println();
     Serial.println("Evakueringsnod startad!");
@@ -460,6 +462,7 @@ void NodeController::handleChar(char c) {
 void NodeController::update() {
     uint32_t now = millis();
 
+    messaging.updateNodeStatus(currentMode == NodeMode::ERROR,now);
     if (!initDone) {                                        // första varvet efter begin(): uppstarten är klar
         initDone = true;
         updateState();
@@ -468,6 +471,13 @@ void NodeController::update() {
     // Närvarodetektering: läs mmWave-sensorn och spara om någon rört sig nyligen
     mmwave_update();
     recentMotion = mmwave_present();
+
+    //peopleCounter.update(beam1Blocked, beam2Blocked, now);
+    // Skicka mmWave-status till andra noder och servern.
+    messaging.updateEmptyStatus(mmwave_ready(), recentMotion, now); 
+    
+    //Skicka laserstatus till andra noder och servern
+    messaging.updatePassageStatus(peopleCounter.getCurrentCapacity(), now);
 
     // Knappen (debounce)
     bool raw = digitalRead(PIN_BUTTON);

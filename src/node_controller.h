@@ -4,6 +4,7 @@
 #include "radio.h"
 #include "topology.h"
 #include "mmwave_presence.h"
+#include "node_messaging.h"
 
 enum class NodeMode {
     STARTUP,
@@ -87,6 +88,9 @@ private:
     // Närvarodetektering
     bool recentMotion = false;
 
+    //Person räkning
+    void updatePassageStatus(uint16_t currentCapacity, uint32_t now);
+
     void setAlarm(int idx, bool on, uint32_t now);
     void updateState();                 // räknar fram tillståndet ur fel, larm och uppstart
     void applyRoute();
@@ -99,4 +103,6 @@ private:
     void finishCapture();
     void printStatus();
     void handleChar(char c);
+
+    NodeMessaging messaging;
 };

@@ -60,6 +60,15 @@ public:
     static const int REPEATS = 3;
     static const uint32_t REPEAT_GAP_MS = 15;
 
+    using AppRxCallback = void (*)(
+        uint8_t srcId,
+        uint8_t msgType,
+        const uint8_t *data,
+        uint8_t len
+    );
+
+    void setAppRxCallback(AppRxCallback callback);
+
 private:
     AlarmCodec codec;
     Stats st;
@@ -82,6 +91,8 @@ private:
 
     uint8_t helloNode = 0;          // 0 = avstängt
     uint32_t helloDue = 0;
+
+    AppRxCallback appRxCallback = nullptr;
 
     // Andra noders status, index = nodnummer (1-RESQ_MAX_NODE)
     bool     peerAlive[RESQ_MAX_NODE + 1] = {false};

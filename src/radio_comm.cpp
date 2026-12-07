@@ -91,6 +91,17 @@ void CommRadio::handleReceive(uint8_t srcId, uint8_t msgType, const uint8_t *dat
         if (node != 0 && node != helloNode) peerHeard(node, millis());
         return;
     }
+    
+    if (msgType == 2 || msgType == 3 || msgType == 4) {
+    if (appRxCallback != nullptr) {appRxCallback(srcId, msgType, data, len);}
+        return;
+    }
+
+    if (msgType != RESQ_MSG_ALARM) {
+        st.otherType++;
+        return;
+    }
+    
     // Larmpaket: avsändaren står i det signerade paketet, inte i K:s srcId
     if (msgType != RESQ_MSG_ALARM) { st.otherType++; return; }
     if (data == nullptr || len != ALARM_PACKET_LEN) { st.badLength++; return; }
@@ -101,6 +112,8 @@ void CommRadio::handleReceive(uint8_t srcId, uint8_t msgType, const uint8_t *dat
     inbox[head] = m;
     head = next;
     st.accepted++;
+
+    
 }
 
 bool CommRadio::poll(RadioMsg &out) {
@@ -152,4 +165,9 @@ void CommRadio::handleStatus(uint8_t commId, bool alive) {
     Serial.print("EVT LINK ");
     Serial.print((int)commId);
     Serial.println(alive ? " up" : " down");
+}
+
+void CommRadio::setAppRxCallback(AppRxCallback callback)
+{
+    appRxCallback = callback;
 }
