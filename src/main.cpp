@@ -6,6 +6,7 @@
 #include "comm_resq/comm_nodes_resq.h"
 #include "node_controller.h"
 #include "radio_comm.h"
+#include "node_messaging.h"
 
 static const uint32_t CPU_FREQ_MHZ = 80;   // lägsta frekvens där Wi-Fi/ESP-NOW fungerar, sparar ström
 
@@ -24,6 +25,7 @@ void setup() {
     int rc = comm_init(commId);     // startar Wi-Fi (station, kanal 1) och ESP-NOW
     if (rc == COMM_OK) {
         radio.begin(GROUP_KEY);
+        radio.setStatusRxCallback(NodeMessaging::onMessageReceived);   // statusmeddelanden från andra noder
         radio.enableHello(NODE_ID);  // "jag lever" varannan sekund: grön ring i simuleringen via bryggan
         node.setRadio(&radio);
         Serial.print("K:s comm 0.7.0 klar. Nod ");

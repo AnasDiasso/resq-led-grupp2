@@ -469,6 +469,12 @@ void NodeController::update() {
     mmwave_update();
     recentMotion = mmwave_present();
 
+    // Status till andra noder och servern: skickas vid ändring och annars var 30:e sekund.
+    // PASSAGE_STATUS (personantal) kopplas in när personräknarens laser sitter på noden:
+    //   messaging.updatePassageStatus(peopleCounter.getCurrentOccupancy(), now);
+    messaging.updateNodeStatus(currentMode == NodeMode::ERROR, now);
+    messaging.updateEmptyStatus(mmwave_ready(), recentMotion, now);
+
     // Knappen (debounce)
     bool raw = digitalRead(PIN_BUTTON);
     if (raw != lastRaw) {

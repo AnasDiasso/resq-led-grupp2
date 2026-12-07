@@ -81,6 +81,13 @@ void CommRadio::sendCommand(uint8_t command, uint8_t sender) {
     // Alla platser upptagna: bara en kopia. NodeController upprepar ändå larmet var 10:e sekund.
 }
 
+bool CommRadio::sendStatus(uint8_t msgType, const uint8_t *data, uint8_t len, bool toServer) {
+    int rc = comm_send(toServer ? COMM_NODE_SERVER : COMM_NODE_BROADCAST, msgType, data, len);
+    if (rc == COMM_OK) st.statusSent++;
+    else st.sendErrors++;
+    return rc == COMM_OK;
+}
+
 void CommRadio::sendAlert(uint8_t sender)  { sendCommand(CMD_ALERT, sender); }
 void CommRadio::sendCancel(uint8_t sender) { sendCommand(CMD_CANCEL, sender); }
 
@@ -89,6 +96,11 @@ void CommRadio::handleReceive(uint8_t srcId, uint8_t msgType, const uint8_t *dat
         st.helloRx++;
         uint8_t node = resq_node_for_comm_id(srcId);
         if (node != 0 && node != helloNode) peerHeard(node, millis());
+        return;
+    }
+    if (msgType == RESQ_MSG_EMPTY_STATUS || msgType == RESQ_MSG_NODE_STATUS || msgType == RESQ_MSG_PASSAGE_STATUS) {
+        st.statusRx++;
+        if (statusRx) statusRx(srcId, msgType, data, len);
         return;
     }
     // Larmpaket: avsändaren står i det signerade paketet, inte i K:s srcId

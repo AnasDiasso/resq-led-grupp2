@@ -32,6 +32,12 @@ public:
     void sendCancel(uint8_t sender) override;
     bool poll(RadioMsg &out) override;
     bool pollPeer(PeerEvent &out) override;
+    bool sendStatus(uint8_t msgType, const uint8_t *data, uint8_t len, bool toServer) override;
+
+    // Mottagna statusmeddelanden (RESQ_MSG_*_STATUS) skickas vidare hit, med K:s srcId.
+    // K:s bibliotek har bara en rx-callback, och den har CommRadio. Därför går de via den här.
+    using StatusRxCallback = void (*)(uint8_t srcId, uint8_t msgType, const uint8_t *data, uint8_t len);
+    void setStatusRxCallback(StatusRxCallback cb) { statusRx = cb; }
 
     // En nod som hörts ("jag lever" eller K:s LINK up) räknas som tappad efter så här lång tystnad
     // (tre missade "jag lever"), eller direkt när K:s keep-alive säger att den är borta.
@@ -51,6 +57,8 @@ public:
         uint32_t inboxFull = 0;     // godkänt men kön var full
         uint32_t helloSent = 0;     // "jag lever" som comm_send tog emot
         uint32_t helloRx = 0;       // "jag lever" från andra noder
+        uint32_t statusSent = 0;    // statusmeddelanden som comm_send tog emot
+        uint32_t statusRx = 0;      // statusmeddelanden från andra noder
         uint32_t peerLost = 0;      // noder som har tappats (tystnad eller K:s LINK down)
         uint32_t linkUp = 0;
         uint32_t linkDown = 0;
@@ -79,6 +87,8 @@ private:
     };
     static const int PENDING = 6;
     Pending pending[PENDING];
+
+    StatusRxCallback statusRx = nullptr;
 
     uint8_t helloNode = 0;          // 0 = avstängt
     uint32_t helloDue = 0;

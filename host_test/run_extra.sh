@@ -16,7 +16,7 @@ INC="-Ihost_test/fake -Isrc -Iinclude -Icomm/src"
 if cc -std=c11 -Wall -Wextra -Werror -Icomm/src -Isrc/comm_resq -c src/comm_resq/comm_nodes_resq.c -o "$OUT/comm_nodes_resq.o" \
    && g++ -std=c++14 -Wall -Wextra $INC host_test/comm_test.cpp host_test/fake/comm_fake.cpp host_test/fake/fake_arduino.cpp \
         host_test/fake/fake_mmwave.cpp host_test/crypto_host.cpp src/radio_comm.cpp src/bridge/bridge_proto.cpp \
-        src/node_controller.cpp src/led_guidance.cpp src/route.cpp src/lamp_rule.cpp src/protocol.cpp "$OUT/comm_nodes_resq.o" \
+        src/node_controller.cpp src/node_messaging.cpp src/led_guidance.cpp src/route.cpp src/lamp_rule.cpp src/protocol.cpp "$OUT/comm_nodes_resq.o" \
         -lcrypto -o "$OUT/comm_test"; then
     "$OUT/comm_test" || status=1
 else
@@ -55,7 +55,7 @@ echo "RESULT HT-COM-16 $r $mt_checks kontroller, $mt_fails fel  nodes_mac.h: K-I
 
 # ---- 2b. extra_test: lampor och servo (HT-LED) -----------------------------------------------------
 if g++ -std=c++14 -Wall -Wextra $INC host_test/extra_test.cpp host_test/fake/fake_arduino.cpp host_test/fake/fake_mmwave.cpp \
-        host_test/crypto_host.cpp src/node_controller.cpp src/led_guidance.cpp src/route.cpp src/lamp_rule.cpp src/protocol.cpp \
+        host_test/crypto_host.cpp src/node_controller.cpp src/node_messaging.cpp src/led_guidance.cpp src/route.cpp src/lamp_rule.cpp src/protocol.cpp \
         -lcrypto -o "$OUT/extra_test"; then
     "$OUT/extra_test" || status=1
 else
