@@ -8,6 +8,8 @@ resQ-simulator: en karta i webbläsaren som visar vad som händer mellan noderna
   python3 sim/server.py --exec "host_test/node_host 3"   nod som datorprogram (test utan kort)
   python3 sim/server.py --port auto --echo       visa kortets Serial-text i terminalen (som Serial Monitor)
   python3 sim/server.py --bridge COM7            bryggnod (K-ID 32): virtuella noder larmar riktiga kort över radio
+  python3 sim/server.py --bridge COM7 --echo     ... och visa bryggans rader (HELLO och oförändrad STATUS döljs)
+  python3 sim/server.py --bridge COM7 --echo-all ... och visa varje rad från bryggan
 
 Öppna sedan http://127.0.0.1:8000. Klicka på en nod för att larma/stänga av den.
 Riktiga kort kopplas via USB (Serial 115200) och ska heta olika NODE_ID. Stäng PlatformIOs Serial Monitor
@@ -176,6 +178,7 @@ class BridgeBoard(Board):
         self.seen = {}  # nod -> time.monotonic() för senaste HELLO (eller LINK up)
         self.lost = set()  # noder som har hörts men inte längre hörs
         self.up_before = frozenset()  # uppkopplade vid förra tick(), för att märka ändringar
+        self.status = {}  # nod -> {"node": "aktiv"/"fel", "empty": "okänt"/"tomt"/"upptaget", "passage": antal}
         self.stats = {"tx": 0, "rx": 0, "bad": 0, "dup": 0, "echo": 0, "err": 0}
 
     # --- till bryggan ---
@@ -252,9 +255,11 @@ class BridgeBoard(Board):
         line = line.strip()
         if not line:
             return
-        if self.hub.echo:
-            print(f"[brygga] {line}", flush=True)
         parts = line.split()
+        # --echo visar bara ändringar: "jag lever" (varannan sekund) och STATUS (var 30:e sekund) skrivs ut av
+        # _check_links och _on_status när något ändras. --echo-all visar varje rad.
+        if self.hub.echo and (self.hub.echo_all or parts[0] not in ("HELLO", "STATUS")):
+            self._echo(line)
         if parts[0] == "RX" and len(parts) == 3:
             self._on_rx(parts[1], parts[2])
         elif parts[0] == "LINK" and len(parts) == 3:
@@ -275,6 +280,8 @@ class BridgeBoard(Board):
             self.hub.log(f"Radio: {who} {'hörs' if parts[2] == 'up' else 'tappad'}", "info" if parts[2] == "up" else "varning")
         elif parts[0] == "HELLO" and len(parts) == 2 and parts[1].isdigit():
             self._on_hello(int(parts[1]))
+        elif parts[0] == "STATUS" and len(parts) == 4:
+            self._on_status(parts[1], parts[2], parts[3])
         elif parts[0] == "BRIDGE" and len(parts) >= 2 and parts[1] == "READY":
             self.connected = True
             self.hub.log(f"Bryggnoden på {self.port} är redo ({line})", "info")
@@ -295,6 +302,73 @@ class BridgeBoard(Board):
             self.seen[nid] = now
         self._check_links(now)
 
+    # Statusmeddelanden från noderna (node_messaging.cpp): typ 2 = tomt/upptaget, 3 = aktiv/fel, 4 = personantal
+    STATUS_EMPTY, STATUS_NODE, STATUS_PASSAGE = 2, 3, 4
+    EMPTY_TEXT = {0: "okänt", 1: "tomt", 2: "upptaget"}
+    NODE_TEXT = {0: "fel", 1: "aktiv"}
+
+    def _echo(self, line):
+        text = self.describe(line)
+        print(f"[brygga] {line}" + (f"   ({text})" if text else ""), flush=True)
+
+    def _who(self, kid):
+        if self.COMM_ID_OFFSET < kid < self.BRIDGE_ID:
+            return f"nod {kid - self.COMM_ID_OFFSET}"
+        return "bryggan" if kid == self.BRIDGE_ID else f"K:s kort {kid}"
+
+    def describe(self, line):
+        """Läsbar förklaring av en rad från bryggan, för --echo. "" om det inte finns något att förklara."""
+        p = line.split()
+        try:
+            if p[0] == "STATUS" and len(p) == 4:
+                kid, typ, data = int(p[1]), int(p[2]), bytes.fromhex(p[3])
+                if typ == self.STATUS_NODE and len(data) == 1:
+                    return f"{self._who(kid)}: {self.NODE_TEXT.get(data[0], '?')}"
+                if typ == self.STATUS_EMPTY and len(data) == 1:
+                    return f"{self._who(kid)}: närvaro {self.EMPTY_TEXT.get(data[0], '?')}"
+                if typ == self.STATUS_PASSAGE and len(data) == 2:
+                    return f"{self._who(kid)}: {data[0] | (data[1] << 8)} personer"
+            elif p[0] == "RX" and len(p) == 3:
+                data = bytes.fromhex(p[2])
+                what = {alarmcodec.CMD_ALERT: "larm", alarmcodec.CMD_CANCEL: "avstängning"}.get(data[0], "okänt kommando")
+                return f"{what} från nod {data[1]} (via {self._who(int(p[1]))})"
+            elif p[0] == "HELLO" and len(p) == 2:
+                return f"{self._who(int(p[1]))} hörs"
+            elif p[0] == "LINK" and len(p) == 3:
+                return f"{self._who(int(p[1]))} {'hörs' if p[2] == 'up' else 'tappad'}"
+        except (ValueError, IndexError):
+            return "ogiltig rad"
+        return ""
+
+    def _on_status(self, kid_s, typ_s, hexdata):
+        try:
+            kid, typ, data = int(kid_s), int(typ_s), bytes.fromhex(hexdata)
+        except ValueError:
+            self.stats["bad"] += 1
+            return
+        nid = kid - self.COMM_ID_OFFSET
+        if nid not in self.hub.topo.nodes:
+            return
+        if typ == self.STATUS_NODE and len(data) == 1 and data[0] in self.NODE_TEXT:
+            key, value = "node", self.NODE_TEXT[data[0]]
+        elif typ == self.STATUS_EMPTY and len(data) == 1 and data[0] in self.EMPTY_TEXT:
+            key, value = "empty", self.EMPTY_TEXT[data[0]]
+        elif typ == self.STATUS_PASSAGE and len(data) == 2:
+            key, value = "passage", data[0] | (data[1] << 8)
+        else:
+            self.stats["bad"] += 1
+            return
+        with self.hub.cond:
+            st = self.status.setdefault(nid, {})
+            if st.get(key) == value:
+                return  # samma som förut (upprepas var 30:e sekund): inget att rita om
+            st[key] = value
+        if self.hub.echo and not self.hub.echo_all:
+            self._echo(f"STATUS {kid_s} {typ_s} {hexdata}")
+        label = {"node": "nodstatus", "empty": "närvaro", "passage": "personer"}[key]
+        self.hub.log(f"Status: {self.hub.node_name(nid)}: {label} {value}", "varning" if value == "fel" else "info")
+        self.hub.changed()
+
     def radio_status(self, now=None):
         """nod -> True (uppkopplad) / False (har hörts men tappats). Noder som aldrig hörts finns inte med."""
         now = time.monotonic() if now is None else now
@@ -313,10 +387,14 @@ class BridgeBoard(Board):
             for nid in sorted(up - self.up_before):
                 self.lost.discard(nid)
                 self.hub.log(f"Radio: {self.hub.node_name(nid)} är uppkopplad (K-ID {nid + self.COMM_ID_OFFSET})", "info")
+                if self.hub.echo:
+                    print(f"[brygga] nod {nid} är uppkopplad (K-ID {nid + self.COMM_ID_OFFSET})", flush=True)
             for nid in sorted(self.up_before - up):
                 self.lost.add(nid)
                 self.seen.pop(nid, None)
                 self.hub.log(f"Radio: {self.hub.node_name(nid)} hörs inte längre (K-ID {nid + self.COMM_ID_OFFSET})", "varning")
+                if self.hub.echo:
+                    print(f"[brygga] nod {nid} hörs inte längre (K-ID {nid + self.COMM_ID_OFFSET})", flush=True)
             self.up_before = up
         self.hub.changed()
 
@@ -403,6 +481,7 @@ class Hub:
         self.events = deque(maxlen=300)
         self.last_change = 0.0
         self.echo = False  # --echo: skriv ut kortens Serial-rader i terminalen
+        self.echo_all = False  # --echo-all: även bryggans HELLO och oförändrade STATUS-rader
 
     # --- hjälp ---
     def changed(self):
@@ -640,10 +719,13 @@ class Hub:
         with self.cond:
             now = time.monotonic()
             radio = {}  # nod -> True (hörs) / False (tappad) på radion, från anslutna bryggor ("hörs" vinner)
+            status = {}  # nod -> senaste statusmeddelanden via bryggan
             for b in self.boards:
                 if getattr(b, "is_bridge", False) and b.connected:
                     for nid, up in b.radio_status(now).items():
                         radio[nid] = radio.get(nid, False) or up
+                    for nid, st in b.status.items():
+                        status.setdefault(nid, {}).update(st)
             # tappade kort (hördes förut, hörs inte längre): osäker väg. Korten gör likadant (PEER_LOST i
             # NodeController), så de går inte heller dit.
             lost = {nid for nid, up in radio.items() if up is False}
@@ -697,6 +779,7 @@ class Hub:
                         "real_signal": board.signal if board is not None else None,
                         "match": match,
                         "radio": radio.get(i),  # True = kortet hörs på radion, False = tappat, None = aldrig hört
+                        "status": status.get(i),  # {"node", "empty", "passage"} från kortets statusmeddelanden, None = inga
                         "view": None if gone else lampview.view(self.topo, res, i),
                         "pair": lampview.partner(self.topo, i) is not None,
                     }
@@ -873,7 +956,13 @@ def main():
     ap.add_argument(
         "--echo",
         action="store_true",
-        help="skriv ut kortens Serial-text i terminalen och skicka det du skriver till korten",
+        help="skriv ut kortens Serial-text i terminalen och skicka det du skriver till korten "
+        "(från bryggan bara ändringar: HELLO och oförändrad STATUS visas inte)",
+    )
+    ap.add_argument(
+        "--echo-all",
+        action="store_true",
+        help="som --echo, men visa varje rad från bryggan (även HELLO varannan sekund och STATUS var 30:e)",
     )
     ap.add_argument(
         "--host",
@@ -933,9 +1022,10 @@ def main():
             print(
                 "Vill du koppla ett riktigt kort? pip install pyserial, och kör sedan med --port <port>"
             )
-    hub.echo = a.echo
+    hub.echo = a.echo or a.echo_all
+    hub.echo_all = a.echo_all
     start(hub, a.host, a.http)
-    if a.echo:
+    if hub.echo:
         threading.Thread(target=hub.console_loop, daemon=True).start()
         print("--echo: kortens text visas här. Skriv t.ex. s, a9 eller b + Enter (8:b = bara nod 8).")
     print(f"Öppna http://{a.host}:{a.http}   (Ctrl+C avslutar)")

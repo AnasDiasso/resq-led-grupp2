@@ -46,6 +46,20 @@ bool bridge_format_hello(uint8_t srcId, char *out, size_t cap) {
     return w > 0 && (size_t)w < cap;
 }
 
+bool bridge_format_status(uint8_t srcId, uint8_t msgType, const uint8_t *data, size_t len, char *out, size_t cap) {
+    if (out == nullptr || data == nullptr || len == 0 || len > BRIDGE_STATUS_MAX) return false;
+    int w = snprintf(out, cap, "STATUS %u %u ", (unsigned)srcId, (unsigned)msgType);
+    if (w <= 0 || (size_t)w + 2 * len >= cap) return false;
+    static const char HEX[] = "0123456789ABCDEF";
+    char *p = out + w;
+    for (size_t i = 0; i < len; i++) {
+        *p++ = HEX[data[i] >> 4];
+        *p++ = HEX[data[i] & 0x0F];
+    }
+    *p = '\0';
+    return true;
+}
+
 bool BridgeLineBuffer::push(char c) {
     if (ready) {                         // föregående rad är läst: börja om
         n = 0;

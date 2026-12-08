@@ -11,7 +11,9 @@ Del 2: hela vägen simulator -> brygga -> "radio" -> nod -> "radio" -> brygga ->
 
 Skriver en RESULT-rad per testfall (HT-COM-2x) och en summering.   python3 sim/test_bridge.py
 """
+import contextlib
 import http.client
+import io
 import json
 import os
 import queue
@@ -267,6 +269,74 @@ def test_hello_rings():
     end("HT-COM-28", "HELLO ger grön ring, tystnad i 7 s eller LINK down ger grå ring, K:s kort och bryggan ignoreras")
 
 
+def test_status_lines():
+    begin()
+    hub, bridge, ser = make_hub()
+
+    def status():
+        return {n["id"]: n["status"] for n in hub.snapshot()["nodes"]}
+
+    check(all(v is None for v in status().values()), "innan något hörts ska ingen nod ha status")
+    bridge.handle_line("STATUS 11 3 01")  # nod 7 aktiv
+    bridge.handle_line("STATUS 11 2 02")  # nod 7 upptaget
+    bridge.handle_line("STATUS 12 4 2C01")  # nod 8: 300 personer
+    s = status()
+    check(s[7] == {"node": "aktiv", "empty": "upptaget"}, f"nod 7: {s[7]}")
+    check(s[8] == {"passage": 300}, f"nod 8: {s[8]}")
+    v = hub.version
+    bridge.handle_line("STATUS 11 3 01")
+    check(hub.version == v, "samma status igen (var 30:e sekund) ska inte rita om")
+    bridge.handle_line("STATUS 11 3 00")
+    check(status()[7]["node"] == "fel", "ändring till fel ska synas")
+    check(any("nodstatus fel" in e["text"] and e["kind"] == "varning" for e in hub.events), "fel ska loggas som varning")
+    bad = bridge.stats["bad"]
+    for line in ("STATUS 3 3 01", "STATUS 32 3 01"):  # K:s kort och bryggan: inte våra noder
+        bridge.handle_line(line)
+    for line in ("STATUS 11 3 07", "STATUS 11 4 01", "STATUS 11 9 01", "STATUS 11 3 XY"):  # ogiltiga
+        bridge.handle_line(line)
+    check(bridge.stats["bad"] == bad + 4, f"ogiltiga statusrader ska räknas som bad: {bridge.stats}")
+    check(status()[7] == {"node": "fel", "empty": "upptaget"}, "ogiltiga rader ska inte ändra statusen")
+    check(not ser.lines, f"statusrader ska inte skicka något till bryggan: {ser.lines}")
+    d = bridge.describe
+    check(d("STATUS 11 3 01") == "nod 7: aktiv" and d("STATUS 11 3 00") == "nod 7: fel", "läsbar NODE_STATUS")
+    check(d("STATUS 11 2 02") == "nod 7: närvaro upptaget" and d("STATUS 12 4 2C01") == "nod 8: 300 personer", "läsbar EMPTY/PASSAGE")
+    check(d("RX 11 0207498A9246693565F4FDBC7E6B") == "avstängning från nod 7 (via nod 7)", f"läsbar RX: {d('RX 11 0207498A9246693565F4FDBC7E6B')}")
+    check(d("HELLO 11") == "nod 7 hörs" and d("LINK 11 down") == "nod 7 tappad" and d("TXOK") == "", "läsbar HELLO/LINK, inget för TXOK")
+    check(d("STATUS 11 3 XY") == "ogiltig rad", "trasig rad")
+    end("HT-COM-33", "STATUS-rader från bryggan visas per nod (aktiv/fel, tomt/upptaget, personer), ogiltiga ignoreras")
+
+
+def test_echo_quiet():
+    begin()
+
+    def run(echo_all):
+        hub, bridge, ser = make_hub()
+        hub.echo, hub.echo_all = True, echo_all
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t0 = time.monotonic()
+            bridge.handle_line("HELLO 11")
+            bridge.handle_line("HELLO 11")
+            bridge.handle_line("STATUS 11 3 01")
+            bridge.handle_line("STATUS 11 3 01")  # samma igen (var 30:e sekund)
+            bridge.handle_line("STATUS 11 3 00")  # ändring
+            bridge.handle_line("TXOK")
+            bridge.tick(t0 + 8)  # 7 s utan HELLO: nod 7 hörs inte längre
+        return out.getvalue().splitlines()
+
+    q = run(False)
+    check(not any("] HELLO" in x for x in q), f"--echo ska inte visa HELLO: {q}")
+    check(sum("STATUS 11 3 01" in x for x in q) == 1, f"oförändrad STATUS ska visas en gång: {q}")
+    check(any("STATUS 11 3 00" in x and "nod 7: fel" in x for x in q), f"ändrad STATUS ska visas: {q}")
+    check(any("nod 7 är uppkopplad" in x for x in q) and any("nod 7 hörs inte längre" in x for x in q),
+          f"uppkopplad och försvunnen ska visas: {q}")
+    check(any("TXOK" in x for x in q), "övriga rader ska visas")
+    a = run(True)
+    check(sum("] HELLO 11" in x for x in a) == 2 and sum("STATUS 11 3 01" in x for x in a) == 2,
+          f"--echo-all ska visa varje rad: {a}")
+    end("HT-COM-34", "--echo visar bara ändringar (ingen HELLO, oförändrad STATUS en gång, nod uppkopplad/försvunnen), --echo-all allt")
+
+
 def test_lost_node_blocks_route():
     begin()
     hub, bridge, ser = make_hub()
@@ -418,6 +488,8 @@ if __name__ == "__main__":
     test_repeat_and_clear()
     test_ready_and_link()
     test_hello_rings()
+    test_status_lines()
+    test_echo_quiet()
     test_lost_node_blocks_route()
     host = build_host()
     if host is None:

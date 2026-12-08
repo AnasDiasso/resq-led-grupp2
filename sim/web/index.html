@@ -431,7 +431,10 @@ function render() {
     let st = '';
     if (n && n.real_signal != null) st = n.match === false ? `<span class="bad">visar ${n.real_signal}, simuleringen ${n.mode === 'NONE' ? 'OFF' : n.mode}</span>`
       : (n.match === true ? `<span class="ok">visar ${n.real_signal} (stämmer)</span>` : `visar ${n.real_signal}`);
-    if (x.bridge) return `<div class="board"><b>${x.label}</b><br>${x.connected ? 'brygga, K-ID 32' : '<span class="bad">ej ansluten</span>'}<br>${x.linked.length ? 'uppkopplade på radion: nod ' + x.linked.join(', ') : 'inga kort hörda på radion än'}</div>`;
+    if (x.bridge) {
+      const withStatus = state.nodes.filter(q => q.status).map(q => `<br>nod ${q.id}: ${statusText(q.status)}`).join('');
+      return `<div class="board"><b>${x.label}</b><br>${x.connected ? 'brygga, K-ID 32' : '<span class="bad">ej ansluten</span>'}<br>${x.linked.length ? 'uppkopplade på radion: nod ' + x.linked.join(', ') : 'inga kort hörda på radion än'}${withStatus}</div>`;
+    }
     return `<div class="board"><b>${x.label}</b><br>${x.connected ? (x.node_id ? 'nod ' + x.node_id : 'väntar på nodnummer…') : '<span class="bad">ej ansluten</span>'}<br>${st}</div>`;
   }).join('') : '<span class="none">Inga kort anslutna. Alla noder är virtuella. Starta med <code>--port COM3</code> för att koppla ett kort.</span>';
   const tray = document.getElementById('tray'), removedNodes = state.nodes.filter(n => n.removed);
@@ -465,6 +468,17 @@ function toCanvas(ev) {
 }
 const post = (u, id) => fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
 
+function statusText(s) {                       // statusmeddelanden från kortet via bryggan
+  const parts = [];
+  if (s.node) parts.push(s.node === 'fel' ? '<span class="bad">fel</span>' : 'aktiv');
+  if (s.empty) parts.push(s.empty);
+  if (s.passage != null) parts.push(`${s.passage} personer`);
+  return parts.join(', ');
+}
+function statusHtml(n) {
+  return n.status ? `<br>status: ${statusText(n.status)}` : '';
+}
+
 function showTip(ev, n) {
   if (!n || !showInfo || (drag && drag.moved)) { tip.style.display = 'none'; return; }
   let route = '';
@@ -478,7 +492,7 @@ function showTip(ev, n) {
   else route = `väg: ${n.path.join(' → ')}<br>ca ${n.meters.toFixed(1)} m`;
   if (n.view) route = (n.view.lamp === 'green' ? `lampa: grön pil ${{ up: '↑', down: '↓', left: '←', right: '→' }[n.view.dir]}` : 'lampa: gul') + '<br>' + route;
   else if (!n.removed && n.mode !== 'X' && n.mode !== 'OFF') route = 'lampa: släckt<br>' + route;
-  tip.innerHTML = `<b>Nod ${n.id}</b> ${n.name}<br>plan ${n.floor}<br>${route}${n.real ? '<br>riktigt kort' : ''}`;
+  tip.innerHTML = `<b>Nod ${n.id}</b> ${n.name}<br>plan ${n.floor}<br>${route}${n.real ? '<br>riktigt kort' : ''}${statusHtml(n)}`;
   const w = document.getElementById('wrap').getBoundingClientRect();
   tip.style.left = Math.min(ev.clientX - w.left + 14, w.width - 290) + 'px';
   tip.style.top = (ev.clientY - w.top + 14) + 'px';

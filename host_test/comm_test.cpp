@@ -422,7 +422,14 @@ static void test_hello() {
     char line[BRIDGE_LINE_MAX];
     CHECK(bridge_format_hello(14, line, sizeof line) && std::string(line) == "HELLO 14", "bryggans rad: %s", line);
     CHECK(!bridge_format_hello(14, line, 6), "för liten buffert ska ge false");
-    end_case("HT-COM-29", "enableHello: HELLO (1 byte, nodnumret) som broadcast varannan sekund, bryggan skriver HELLO <K-ID>");
+    uint8_t active = 1, cnt[2] = {0x2C, 0x01};
+    CHECK(bridge_format_status(11, RESQ_MSG_NODE_STATUS, &active, 1, line, sizeof line) && std::string(line) == "STATUS 11 3 01",
+          "STATUS-rad för NODE_STATUS: %s", line);
+    CHECK(bridge_format_status(12, RESQ_MSG_PASSAGE_STATUS, cnt, 2, line, sizeof line) && std::string(line) == "STATUS 12 4 2C01",
+          "STATUS-rad för PASSAGE_STATUS: %s", line);
+    CHECK(!bridge_format_status(11, 3, &active, 0, line, sizeof line), "tom data ska ge false");
+    CHECK(!bridge_format_status(11, 3, &active, 1, line, 12), "för liten buffert ska ge false");
+    end_case("HT-COM-29", "enableHello: HELLO (1 byte, nodnumret) som broadcast varannan sekund, bryggan skriver HELLO <K-ID> och STATUS <K-ID> <typ> <hex>");
 }
 
 static void test_peers() {

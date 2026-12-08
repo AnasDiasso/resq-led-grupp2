@@ -33,6 +33,10 @@ static void onRx(uint8_t src, uint8_t type, const uint8_t *data, uint8_t len) {
         if (bridge_format_hello(src, line, sizeof line)) Serial.println(line);
         return;
     }
+    if (type == RESQ_MSG_EMPTY_STATUS || type == RESQ_MSG_NODE_STATUS || type == RESQ_MSG_PASSAGE_STATUS) {
+        if (bridge_format_status(src, type, data, len, line, sizeof line)) Serial.println(line);
+        return;
+    }
     if (type != RESQ_MSG_ALARM || len != BRIDGE_PKT_LEN) return;   // bara våra larmpaket
     if (bridge_format_rx(src, data, len, line, sizeof line)) Serial.println(line);
 }
