@@ -162,7 +162,7 @@ bool mmwave_present()
 }
 
 // Kontrollerar att sensorn skickar giltiga mätdata
-bool mmwave_is_healthy()
+bool mmwave_ready()
 {
     return warmup >= WARMUP_FRAMES && lastData != 0 && millis() - lastData <= 3000;
 }

@@ -473,7 +473,7 @@ void NodeController::update() {
     recentMotion = mmwave_present();
     
     // Kontrollera att sensorn fungerar efter uppstart
-    if (mmwave_is_healthy()) {
+    if (mmwave_ready()) {
         clearError(NodeFault::MMWAVE);
     }
     else if (now - mmwaveStartupAt >= MMWAVE_STARTUP_TIMEOUT_MS) {
