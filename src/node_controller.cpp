@@ -15,6 +15,8 @@ static const uint32_t REANNOUNCE_MS = 10UL * 1000UL;             // larmande nod
 static const int      CANCEL_BLINKS = 3;                          // avstängning: X blinkar 3 gånger
 static const uint32_t CANCEL_BLINK_MS = 200;                      // ms per tänd/släckt-steg
 static const uint32_t CANCEL_RESEND_MS = 2000;                    // avstängningen skickas en gång till
+static const uint32_t MMWAVE_STARTUP_TIMEOUT_MS = 10000;
+
 
 static bool timeReached(uint32_t now, uint32_t target) { return (int32_t)(now - target) >= 0; }
 
@@ -46,6 +48,7 @@ void NodeController::begin(uint8_t nodeId) {
     ledGuidance.begin();
     ledGuidance.enableServo(hasServo(nodeId));  // bara hallnoderna 7, 10, 12. Övriga: ingen LEDC
     mmwave_setup();
+    mmwaveStartupAt = millis();
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     Serial.println();
     Serial.println("Evakueringsnod startad!");
@@ -468,6 +471,14 @@ void NodeController::update() {
     // Närvarodetektering: läs mmWave-sensorn och spara om någon rört sig nyligen
     mmwave_update();
     recentMotion = mmwave_present();
+    
+    // Kontrollera att sensorn fungerar efter uppstart
+    if (mmwave_is_healthy()) {
+        clearError(NodeFault::MMWAVE);
+    }
+    else if (now - mmwaveStartupAt >= MMWAVE_STARTUP_TIMEOUT_MS) {
+        reportError(NodeFault::MMWAVE);
+    }
 
     // Knappen (debounce)
     bool raw = digitalRead(PIN_BUTTON);

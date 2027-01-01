@@ -160,3 +160,9 @@ bool mmwave_present()
 {
   return lastSeen > 0 && millis() - lastSeen < HOLD_MS;
 }
+
+// Kontrollerar att sensorn skickar giltiga mätdata
+bool mmwave_is_healthy()
+{
+    return warmup >= WARMUP_FRAMES && lastData != 0 && millis() - lastData <= 3000;
+}

@@ -86,6 +86,7 @@ private:
 
     // Närvarodetektering
     bool recentMotion = false;
+    uint32_t mmwaveStartupAt = 0;
 
     void setAlarm(int idx, bool on, uint32_t now);
     void updateState();                 // räknar fram tillståndet ur fel, larm och uppstart
